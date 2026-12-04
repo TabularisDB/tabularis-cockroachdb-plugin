@@ -9,6 +9,14 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-04
+
+Adds functions and procedures (browse, run, create from a template, edit, drop)
+and the schema snapshot behind the ER diagram. Finishes phase 7: sequences and
+database-level multi-region metadata have no call in the Tabularis host, so
+there is nothing to wire up for them. Tested against CockroachDB v24.3 and the
+latest release.
+
 ### Added
 
 - **Routine management** (`routine_management` is now `true`):
@@ -26,7 +34,6 @@ release workflow publishes that section as the GitHub release notes.
   - Routine listing waits briefly while a just-dropped routine is still
     visible in the catalog, where newer servers fail with `function "x" is
     being dropped`; the host reloads the list right after a drop.
-
 - **Routines**: `get_routines`, `get_routine_parameters` and
   `get_routine_definition` for user-defined functions and procedures
   (v22.2+). Overloads are told apart by `pg_proc` OID; `identity_args` is

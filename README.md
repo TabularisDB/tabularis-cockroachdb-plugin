@@ -32,9 +32,10 @@ wire protocol, but its catalog, type system, DDL, transaction model, and
 `EXPLAIN` output differ from PostgreSQL in ways that a plain PostgreSQL driver
 gets wrong. This plugin handles those differences natively.
 
-> **Status: alpha (`0.1.0-alpha.4`).** Connecting, browsing the schema, running
+> **Status: alpha (`0.1.0-alpha.5`).** Connecting, browsing the schema, running
 > queries, editing rows and managing tables, columns, indexes, foreign keys and
-> views work, and `EXPLAIN` / `EXPLAIN ANALYZE` render as visual plans. A few
+> views work, `EXPLAIN` / `EXPLAIN ANALYZE` render as visual plans, and
+> functions and procedures can be browsed, run, created and dropped. A few
 > metadata views are not implemented yet; see
 > [Known limitations](#known-limitations).
 > The `.tabularium` manifest declares the capabilities of the finished driver,
