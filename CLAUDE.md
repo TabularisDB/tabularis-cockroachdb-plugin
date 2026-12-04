@@ -6,9 +6,11 @@ Alpha (`0.1.0-alpha.4`). Connection and TLS, schema browsing, result decoding,
 query execution (batches, sessions, cancellation, retries), row editing with
 BLOBs, schema management (create/alter table and column, indexes, foreign
 keys, views), and materialized views (listing, columns, definition, refresh)
-are implemented and tested. `explain_query` (text-tree parser) is implemented. Still stubs that return
-`-32601`: the remaining phase 7 metadata (sequences, routines, schema snapshot). The `.tabularium` manifest declares the finished
-driver's capabilities, so those features show errors in the UI until they land.
+routines (list, parameters, definition), the schema snapshot and `explain_query`
+(text-tree parser) are implemented and tested. Not implemented: sequences,
+multi-region database metadata and routine management; the host has no call
+for the first two yet. The `.tabularium` manifest declares the finished
+driver's capabilities, so a feature it advertises can show an error until it lands.
 Tracked in issue #16. What to build, and in which order, is specified in
 `docs/architecture/` (start at `docs/architecture/README.md`).
 

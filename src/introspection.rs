@@ -293,6 +293,143 @@ pub fn fk_json(r: &FkRow) -> Value {
     })
 }
 
+// ---- Routines ------------------------------------------------------------
+
+/// User-defined functions and procedures of one schema. `pg_proc` carries the
+/// OID, which tells overloads apart; `information_schema.routines` only has a
+/// `specific_name` suffix. Built-ins live in `pg_catalog`, never in a user schema.
+pub const ROUTINES_SQL: &str = "\
+    SELECT p.proname::STRING, p.prokind::STRING, \
+           pg_get_function_identity_arguments(p.oid)::STRING, \
+           pg_get_function_result(p.oid)::STRING \
+    FROM pg_catalog.pg_proc p \
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+    WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') \
+    ORDER BY p.proname, p.oid";
+
+/// OID and kind of one routine. `$3` is the identity arguments, or `NULL` to take
+/// the first overload.
+pub const ROUTINE_OID_SQL: &str = "\
+    SELECT p.oid::INT8, p.prokind::STRING \
+    FROM pg_catalog.pg_proc p \
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+    WHERE n.nspname = $1 AND p.proname = $2 AND p.prokind IN ('f', 'p') \
+      AND ($3::STRING IS NULL OR pg_get_function_identity_arguments(p.oid) = $3) \
+    ORDER BY p.oid LIMIT 1";
+
+/// Parameters of one routine. CockroachDB names the routine's
+/// `specific_name` `<name>_<oid>`.
+pub const ROUTINE_PARAMS_SQL: &str = "\
+    SELECT parameter_name::STRING, data_type::STRING, parameter_mode::STRING, \
+           ordinal_position::INT8 \
+    FROM information_schema.parameters \
+    WHERE specific_schema = $1 AND specific_name = $2 \
+    ORDER BY ordinal_position";
+
+pub fn routine_type(prokind: &str) -> &'static str {
+    if prokind == "p" {
+        "PROCEDURE"
+    } else {
+        "FUNCTION"
+    }
+}
+
+pub fn routine_json(
+    name: &str,
+    prokind: &str,
+    identity_args: &str,
+    schema: &str,
+    return_type: Option<&str>,
+) -> Value {
+    json!({
+        "name": name,
+        "routine_type": routine_type(prokind),
+        "schema": schema,
+        "identity_args": identity_args,
+        "return_type": return_type.filter(|r| !r.is_empty() && *r != "void"),
+    })
+}
+
+pub fn routine_param_json(name: Option<&str>, data_type: &str, mode: &str, position: i64) -> Value {
+    let name = name
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("arg{position}"));
+    json!({
+        "name": name,
+        "data_type": data_type,
+        "mode": if mode.is_empty() { "IN" } else { mode },
+        "ordinal_position": position,
+    })
+}
+
+/// Split on commas outside parentheses, so `DECIMAL(10,2)` stays whole.
+fn split_top_level(text: &str) -> Vec<String> {
+    let mut depth = 0usize;
+    let mut parts = vec![String::new()];
+    for c in text.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(last) = parts.last_mut() {
+            last.push(c);
+        }
+    }
+    parts
+}
+
+/// Arguments the caller supplies: everything but `OUT` ones.
+fn input_arg_count(args: &str) -> usize {
+    split_top_level(args)
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty() && !a.to_ascii_uppercase().starts_with("OUT "))
+        .count()
+}
+
+/// Number of input arguments in the header of a
+/// `CREATE FUNCTION|PROCEDURE name(args)` statement.
+fn header_arg_count(statement: &str) -> Option<usize> {
+    let start = statement.find('(')?;
+    let mut depth = 0usize;
+    let mut end = None;
+    for (i, c) in statement[start..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(start + i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(input_arg_count(&statement[start + 1..end?]))
+}
+
+/// Several overloads come back from one `SHOW CREATE`: choose the statement whose
+/// argument count matches `identity_args` (the first one when none or several do).
+pub fn pick_overload(statements: &[String], identity_args: Option<&str>) -> Option<String> {
+    // v24.3 prints bare types (`int8, int8`); newer releases add names and modes
+    // (`x int8, OUT y int8`). Counting the input arguments works for both.
+    let wanted = identity_args.map(input_arg_count);
+    let matching = wanted.and_then(|w| {
+        statements
+            .iter()
+            .find(|s| header_arg_count(s) == Some(w))
+            .cloned()
+    });
+    matching.or_else(|| statements.first().cloned())
+}
+
 /// Raw row of `SHOW INDEXES`.
 #[derive(Debug, Clone, Default)]
 pub struct IndexRow {

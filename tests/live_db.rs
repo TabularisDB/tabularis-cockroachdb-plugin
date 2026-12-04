@@ -136,6 +136,10 @@ fn seed() {
             // transaction flaky with `40001: descriptor is undergoing
             // another schema change`. Run them one by one, with a retry.
             for stmt in [
+                format!("CREATE FUNCTION {SCHEMA}.fn_add(x INT, y INT) RETURNS INT LANGUAGE SQL AS $$ SELECT x + y $$"),
+                format!("CREATE FUNCTION {SCHEMA}.fn_add(x FLOAT, y FLOAT) RETURNS FLOAT LANGUAGE SQL AS $$ SELECT x + y $$"),
+                format!("CREATE FUNCTION {SCHEMA}.fn_inout(IN a INT, OUT b INT, INOUT c INT) LANGUAGE SQL AS $$ SELECT a, c $$"),
+                format!("CREATE PROCEDURE {SCHEMA}.pr_touch(IN n INT) LANGUAGE SQL AS $$ SELECT n $$"),
                 format!("CREATE MATERIALIZED VIEW {SCHEMA}.mv_users AS SELECT id, email FROM {SCHEMA}.users"),
                 format!("CREATE MATERIALIZED VIEW {SCHEMA}.\"Mv Quoted\" AS SELECT 1 AS one"),
                 format!("DROP SCHEMA IF EXISTS {SCHEMA}_mv2 CASCADE"),
@@ -2666,4 +2670,136 @@ fn explain_analyze_has_timings_and_rolls_back_writes() {
     )
     .unwrap();
     assert_eq!(rows["rows"].as_array().unwrap().len(), 0, "insert leaked");
+}
+
+#[test]
+fn routines_list_functions_and_procedures_with_overloads() {
+    let Some(r) = call("get_routines", json!({})) else {
+        return;
+    };
+    let rows = r.as_array().unwrap();
+    let adds: Vec<_> = rows.iter().filter(|x| x["name"] == "fn_add").collect();
+    assert_eq!(adds.len(), 2, "{r}");
+    // The text of `identity_args` differs between releases (bare types on v24.3,
+    // names and modes later), but the two overloads must never look alike.
+    assert_ne!(adds[0]["identity_args"], adds[1]["identity_args"], "{r}");
+    assert!(
+        adds.iter()
+            .all(|x| !x["identity_args"].as_str().unwrap().is_empty()),
+        "{r}"
+    );
+    let pr = rows
+        .iter()
+        .find(|x| x["name"] == "pr_touch")
+        .expect("procedure listed");
+    assert_eq!(pr["routine_type"], "PROCEDURE");
+    assert!(
+        rows.iter().all(|x| x["schema"] == SCHEMA),
+        "only this schema: {r}"
+    );
+}
+
+#[test]
+fn routine_parameters_follow_the_chosen_overload() {
+    let Some(list) = call("get_routines", json!({})) else {
+        return;
+    };
+    let float_overload = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "fn_add" && x["return_type"] == "float8")
+        .expect("float overload listed")["identity_args"]
+        .clone();
+    let p = call(
+        "get_routine_parameters",
+        json!({"routine_name": "fn_add", "identity_args": float_overload}),
+    )
+    .unwrap();
+    let types: Vec<_> = p
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["data_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["double precision", "double precision"], "{p}");
+
+    let io = call(
+        "get_routine_parameters",
+        json!({"routine_name": "fn_inout"}),
+    )
+    .unwrap();
+    let modes: Vec<_> = io
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["mode"].as_str().unwrap())
+        .collect();
+    assert_eq!(modes, ["IN", "OUT", "INOUT"], "{io}");
+    assert_eq!(io[0]["name"], "a");
+    assert_eq!(io[0]["ordinal_position"], 1);
+}
+
+#[test]
+fn routine_definition_is_the_full_statement_of_one_overload() {
+    let Some(list) = call("get_routines", json!({})) else {
+        return;
+    };
+    let float_overload = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "fn_add" && x["return_type"] == "float8")
+        .expect("float overload listed")["identity_args"]
+        .clone();
+    let d = call(
+        "get_routine_definition",
+        json!({"routine_name": "fn_add", "identity_args": float_overload}),
+    )
+    .unwrap();
+    let d = d.as_str().unwrap();
+    assert!(
+        d.starts_with("CREATE FUNCTION") && d.contains("FLOAT8"),
+        "{d}"
+    );
+    assert!(!d.contains("INT8"), "other overload leaked: {d}");
+
+    let p = call(
+        "get_routine_definition",
+        json!({"routine_name": "pr_touch", "routineType": "PROCEDURE"}),
+    )
+    .unwrap();
+    assert!(p.as_str().unwrap().starts_with("CREATE PROCEDURE"), "{p}");
+}
+
+#[test]
+fn unknown_routine_is_an_error_not_an_empty_definition() {
+    let Some(mut p) = conn("disable") else {
+        return;
+    };
+    p["params"]["database"] = json!("defaultdb");
+    p["schema"] = json!(SCHEMA);
+    p["routine_name"] = json!("no_such_routine");
+    seed();
+    let r = rpc("get_routine_definition", p);
+    assert!(r.get("error").is_some(), "{r}");
+}
+
+#[test]
+fn schema_snapshot_has_columns_and_foreign_keys_per_table() {
+    let Some(r) = call("get_schema_snapshot", json!({})) else {
+        return;
+    };
+    let tables = r.as_array().unwrap();
+    let child = tables
+        .iter()
+        .find(|t| t["name"] == "child")
+        .expect("child in snapshot");
+    assert!(child["columns"].as_array().unwrap().len() >= 3, "{child}");
+    let fks = child["foreign_keys"].as_array().unwrap();
+    assert!(fks.iter().any(|f| f["ref_table"] == "pair"), "{child}");
+    let users = tables.iter().find(|t| t["name"] == "users").unwrap();
+    assert!(users["foreign_keys"].as_array().unwrap().is_empty());
+    // Views are not tables.
+    assert!(tables.iter().all(|t| t["name"] != "v_users"), "{r}");
 }

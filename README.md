@@ -103,9 +103,8 @@ Available in this release:
 
 Planned (see [Known limitations](#known-limitations)):
 
-- **More metadata**: sequences, user-defined functions, multi-region
-  awareness (table localities, database regions, survival goals) and the
-  schema snapshot behind the ER diagram.
+- **More metadata**: sequences and multi-region awareness (database regions,
+  survival goals). The host has no call for them yet.
 
 ## Known limitations
 
@@ -130,8 +129,10 @@ This is an alpha. These gaps are known and tracked in
   other views depend on cannot be replaced, and an index that backs a referenced
   `UNIQUE` constraint is not dropped: the error says so, and the exact
   `... CASCADE` statement is given for the SQL editor.
-- **Not yet listed in the sidebar or the ER diagram**: sequences, routines,
-  triggers, multi-region metadata and the schema snapshot.
+- **Not yet listed in the sidebar**: sequences, triggers and database-level
+  multi-region metadata. Routines (functions and procedures, v22.2+) are
+  listed with their parameters and definition, but creating or dropping them
+  from the UI is not supported (`routine_management` stays off).
 - **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
   cluster, query cancellation behind a load balancer (the pgwire cancel
   request may reach another node), and a real `40001` retry of an implicit
