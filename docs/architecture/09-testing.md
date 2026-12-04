@@ -81,19 +81,34 @@ When a line goes out of support, bump the first entry and the "Supported
 versions" note in [README](./README.md). Behavior marked "verify on the CI
 matrix" in these documents gets a live test before the code depends on it.
 
-## Secure-mode tests (manual, before 1.0)
+## Secure-mode tests (before 1.0)
 
-CI runs an insecure node. Before the first stable release, test by hand:
+CI runs an insecure node. `scripts/secure-mode/run.sh [image]` covers the TLS
+side locally: it generates a CA, node and client certificates, starts a secure
+node in Docker, and runs two Python files against the compiled plugin.
 
-- A secure local cluster (`cockroach cert create-ca`, `create-node`,
-  `create-client root`) with `verify-full` and client-certificate auth.
-- `verify-ca` against a node certificate whose SAN does not include the host
-  used to connect.
+- `scenarios.py`: 21 connection cases. `verify-full` with a client certificate,
+  with certificate auth for a second user and with a password; `verify-ca`
+  against a certificate whose SAN lacks the host used (`::1`); `require`,
+  `prefer` and the default mode; `disable` against a secure node; a wrong
+  password, a missing or wrong CA, a missing key file, a key that does not
+  match its certificate, a client certificate for another user; and the same
+  through `cockroachdb://` and `postgresql://` URIs.
+- `operations.py`: queries, writes, metadata, `EXPLAIN ANALYZE`, the schema
+  snapshot, `insert_record` and query cancellation over `verify-full` with a
+  client certificate, plus a check that two connections with different TLS
+  settings never share a pool.
+
+Run it on both CI images (`cockroachdb/cockroach:latest` and `latest-v24.3`)
+and record the result in the release PR. It needs Docker, Python 3 and a built
+plugin.
+
+Still manual before the first stable release, because they need an account or
+the host:
+
 - A CockroachDB Cloud Basic cluster with `options=--cluster=...` in the URI
   and password auth.
 - A connection through an SSH tunnel set up by the host.
-
-Record the results in the release PR.
 
 ## Manual checks in Tabularis
 

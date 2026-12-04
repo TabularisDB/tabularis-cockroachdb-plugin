@@ -217,7 +217,11 @@ pub fn build_config(
     client: Option<(&[u8], &[u8])>,
 ) -> Result<ClientConfig, PluginError> {
     let provider = Arc::new(aws_lc_rs::default_provider());
-    let tls_err = |e: TlsError| PluginError::internal(format!("TLS setup failed: {e}"));
+    let tls_err = |e: TlsError| {
+        PluginError::internal(crate::error::friendly_message(&format!(
+            "TLS setup failed: {e}"
+        )))
+    };
 
     let verifier: Arc<dyn ServerCertVerifier> = match mode {
         SslMode::Disable | SslMode::Prefer | SslMode::Require => {

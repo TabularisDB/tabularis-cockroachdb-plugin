@@ -52,6 +52,16 @@ pub fn friendly_message(raw: &str) -> String {
         Some("The server asked for a password. Enter one, or use a client certificate (set ssl_cert and ssl_key)")
     } else if lower.contains("password authentication failed") {
         Some("Authentication failed. Check the password; certificate-auth users need ssl_cert and ssl_key")
+    } else if lower.contains("certificate not valid for name") {
+        Some("The server certificate does not cover this host name. Connect with a name listed in the certificate, or use verify-ca (it checks the CA but not the host name)")
+    } else if lower.contains("unknownissuer")
+        || lower.contains("not standards compliant")
+        || lower.contains("self-signed")
+        || lower.contains("self signed")
+    {
+        Some("The server certificate is not trusted. Set ssl_ca to the cluster's CA certificate (ca.crt), or use SSL mode require to skip verification")
+    } else if lower.contains("keymismatch") || lower.contains("keys may not be consistent") {
+        Some("The client key does not belong to the client certificate. Check that ssl_cert and ssl_key are a pair")
     } else if lower.contains("connection refused") {
         Some("Connection refused. Check host and port (CockroachDB listens on 26257, not 5432)")
     } else {
@@ -119,6 +129,32 @@ mod tests {
         assert!(
             friendly_message("password authentication failed for user root").contains("ssl_cert")
         );
+    }
+
+    #[test]
+    fn explains_certificate_failures() {
+        // The exact texts rustls (and the macOS verifier) produce.
+        let name = friendly_message(
+            "error performing TLS handshake: invalid peer certificate: certificate not valid for name \"::1\"",
+        );
+        assert!(
+            name.contains("host name") && name.contains("verify-ca"),
+            "{name}"
+        );
+        // A name mismatch must not be reported as an untrusted certificate.
+        assert!(!name.contains("not trusted"));
+
+        for raw in [
+            "invalid peer certificate: UnknownIssuer",
+            "invalid peer certificate: Other(OtherError(\"“node” certificate is not standards compliant: -67901\"))",
+        ] {
+            let m = friendly_message(raw);
+            assert!(m.contains("not trusted") && m.contains("ssl_ca"), "{m}");
+            assert!(m.contains("Original error:"), "{m}");
+        }
+
+        let key = friendly_message("TLS setup failed: keys may not be consistent: KeyMismatch");
+        assert!(key.contains("ssl_cert and ssl_key"), "{key}");
     }
 
     #[test]
