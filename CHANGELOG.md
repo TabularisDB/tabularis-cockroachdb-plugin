@@ -9,6 +9,16 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- The "Version suggestion" workflow works again (#44). GitHub blocks
+  `pull_request_target` on public repositories by default since 2026-12-02, so
+  every run ended in `startup_failure`. The job is split in two: one runs on
+  `pull_request` with a read-only token and saves the suggestion as an artifact,
+  and a `workflow_run` workflow posts the comment with a writable token. The
+  comment job never checks out PR code and validates every field of the artifact
+  and the PR's head commit before posting. CI only; no change to the plugin.
+
 ### Added
 
 - Registry screenshots of Visual Explain (`05`) and of the routines with their
