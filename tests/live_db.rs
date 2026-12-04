@@ -113,8 +113,13 @@ fn seed() {
                 .await
                 .unwrap();
             tokio::spawn(conn);
-            client
-                .batch_execute(&format!(
+            // The previous run's functions and materialized views are dropped by
+            // background jobs; until they finish, this batch can fail with `40001`
+            // ("descriptor is undergoing another schema change"). It starts with
+            // `DROP ... IF EXISTS`, so the whole batch is safe to run again.
+            exec_retry(
+                &client,
+                &format!(
                     "DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
                      CREATE SCHEMA {SCHEMA};
                      CREATE TYPE {SCHEMA}.mood AS ENUM ('sad','ok');
@@ -128,9 +133,9 @@ fn seed() {
                      CREATE TABLE {SCHEMA}.child (id INT PRIMARY KEY, a INT, b INT,
                         FOREIGN KEY (a, b) REFERENCES {SCHEMA}.pair (a, b) ON DELETE CASCADE);
                      CREATE VIEW {SCHEMA}.v_users AS SELECT id, email FROM {SCHEMA}.users;"
-                ))
-                .await
-                .unwrap();
+                ),
+            )
+            .await;
             // Materialized views start an async backfill job per statement;
             // bundling them into the batch above makes its implicit
             // transaction flaky with `40001: descriptor is undergoing
@@ -2802,4 +2807,154 @@ fn schema_snapshot_has_columns_and_foreign_keys_per_table() {
     assert!(users["foreign_keys"].as_array().unwrap().is_empty());
     // Views are not tables.
     assert!(tables.iter().all(|t| t["name"] != "v_users"), "{r}");
+}
+
+/// Run `sql` through `execute_query` against the live node, in `SCHEMA`.
+fn run_sql(sql: &str) -> Value {
+    call("execute_query", json!({"query": sql})).expect("live node")
+}
+
+fn routine_names(name: &str) -> Vec<String> {
+    call("get_routines", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == name)
+        .map(|r| r["identity_args"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn routine_call_sql_runs_a_function_and_a_procedure() {
+    let Some(sql) = call(
+        "build_routine_call_sql",
+        json!({"routine_name": "fn_add", "routine_type": "FUNCTION",
+               "args": [{"name": "x", "mode": "IN", "value": "20", "is_raw": true},
+                        {"name": "y", "mode": "IN", "value": "22", "is_raw": true}]}),
+    ) else {
+        return;
+    };
+    let sql = sql.as_str().unwrap();
+    assert!(sql.starts_with("SELECT * FROM"), "{sql}");
+    let r = run_sql(sql);
+    assert_eq!(r["rows"][0][0], 42, "{sql} -> {r}");
+
+    // `OUT` is a result, `INOUT` is an input.
+    let sql = call(
+        "build_routine_call_sql",
+        json!({"routine_name": "fn_inout", "routineType": "FUNCTION",
+               "args": [{"name": "a", "mode": "IN", "value": "1", "is_raw": true},
+                        {"name": "b", "mode": "OUT", "value": null, "is_raw": true},
+                        {"name": "c", "mode": "INOUT", "value": "5", "is_raw": true}]}),
+    )
+    .unwrap();
+    let r = run_sql(sql.as_str().unwrap());
+    assert!(r["rows"].as_array().unwrap().len() == 1, "{sql} -> {r}");
+
+    let sql = call(
+        "build_routine_call_sql",
+        json!({"routine_name": "pr_touch", "routine_type": "PROCEDURE",
+               "args": [{"name": "n", "mode": "IN", "value": "7", "is_raw": true}]}),
+    )
+    .unwrap();
+    let sql = sql.as_str().unwrap();
+    assert!(sql.starts_with("CALL "), "{sql}");
+    let _ = run_sql(sql);
+}
+
+#[test]
+fn routine_template_is_valid_sql_for_functions_and_procedures() {
+    for (kind, head) in [
+        ("FUNCTION", "CREATE OR REPLACE FUNCTION"),
+        ("PROCEDURE", "CREATE OR REPLACE PROCEDURE"),
+    ] {
+        let Some(t) = call("routine_create_template", json!({"routine_type": kind})) else {
+            return;
+        };
+        let t = t.as_str().unwrap();
+        assert!(t.starts_with(head) && t.contains(SCHEMA), "{t}");
+        // The template must run as it is.
+        let r = run_sql(t);
+        assert!(r.get("error").is_none(), "{t} -> {r}");
+    }
+    call(
+        "drop_routine",
+        json!({"routine_name": "new_function", "routine_type": "FUNCTION"}),
+    );
+    call(
+        "drop_routine",
+        json!({"routine_name": "new_procedure", "routine_type": "PROCEDURE"}),
+    );
+    assert!(routine_names("new_function").is_empty());
+    assert!(routine_names("new_procedure").is_empty());
+}
+
+#[test]
+fn drop_routine_removes_only_the_chosen_overload() {
+    seed();
+    if live_node().is_none() {
+        return;
+    }
+    run_sql(&format!(
+        "CREATE FUNCTION {SCHEMA}.fn_drop(a INT) RETURNS INT LANGUAGE SQL AS $$ SELECT a $$"
+    ));
+    run_sql(&format!(
+        "CREATE FUNCTION {SCHEMA}.fn_drop(a FLOAT) RETURNS FLOAT LANGUAGE SQL AS $$ SELECT a $$"
+    ));
+    let list = call("get_routines", json!({})).unwrap();
+    let float_one = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "fn_drop" && r["return_type"] == "float8")
+        .expect("float overload")["identity_args"]
+        .clone();
+    call(
+        "drop_routine",
+        json!({"routine_name": "fn_drop", "routine_type": "FUNCTION", "identity_args": float_one}),
+    );
+    let left = routine_names("fn_drop");
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0] != float_one.as_str().unwrap(),
+        "wrong overload dropped"
+    );
+    // The last one goes without an identity.
+    call("drop_routine", json!({"routine_name": "fn_drop"}));
+    assert!(routine_names("fn_drop").is_empty());
+}
+
+#[test]
+fn drop_routine_handles_decimal_enum_and_out_arguments_and_procedures() {
+    seed();
+    if live_node().is_none() {
+        return;
+    }
+    run_sql(&format!(
+        "CREATE FUNCTION {SCHEMA}.fn_hard(d DECIMAL(10,2), m {SCHEMA}.mood, OUT o INT) LANGUAGE SQL AS $$ SELECT 1 $$"
+    ));
+    run_sql(&format!(
+        "CREATE PROCEDURE {SCHEMA}.pr_hard(IN n INT, s STRING) LANGUAGE SQL AS $$ SELECT n $$"
+    ));
+    assert_eq!(routine_names("fn_hard").len(), 1);
+    call("drop_routine", json!({"routine_name": "fn_hard"}));
+    call(
+        "drop_routine",
+        json!({"routine_name": "pr_hard", "routine_type": "PROCEDURE"}),
+    );
+    assert!(routine_names("fn_hard").is_empty());
+    assert!(routine_names("pr_hard").is_empty());
+}
+
+#[test]
+fn drop_of_an_unknown_routine_is_an_error() {
+    let Some(mut p) = conn("disable") else {
+        return;
+    };
+    p["params"]["database"] = json!("defaultdb");
+    p["schema"] = json!(SCHEMA);
+    p["routine_name"] = json!("no_such_routine");
+    seed();
+    assert!(rpc("drop_routine", p).get("error").is_some());
 }

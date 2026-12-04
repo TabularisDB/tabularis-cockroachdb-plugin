@@ -87,6 +87,9 @@ async fn dispatch(method: &str, id: Value, params: Value) -> Value {
         "get_routines" => handlers::metadata::get_routines(id, &params).await,
         "get_routine_parameters" => handlers::metadata::get_routine_parameters(id, &params).await,
         "get_routine_definition" => handlers::metadata::get_routine_definition(id, &params).await,
+        "build_routine_call_sql" => handlers::metadata::build_routine_call_sql(id, &params).await,
+        "routine_create_template" => handlers::metadata::routine_create_template(id, &params).await,
+        "drop_routine" => handlers::metadata::drop_routine(id, &params).await,
         "get_schema_snapshot" => handlers::metadata::get_schema_snapshot(id, &params).await,
         "get_all_columns_batch" => handlers::metadata::get_all_columns_batch(id, &params).await,
         "get_all_foreign_keys_batch" => {

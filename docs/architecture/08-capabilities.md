@@ -12,7 +12,7 @@ honest. During the alpha some of them are still stubs.
 | `views` | `true` | `get_views`, `get_view_definition`, `get_view_columns`, `create_view`, `alter_view`, `drop_view` | 2 / 5 |
 | `materialized_views` | `true` | `get_materialized_views`, `get_materialized_view_columns`, `get_materialized_view_definition`, `refresh_materialized_view` | 7 |
 | `routines` | `true` | `get_routines`, `get_routine_parameters`, `get_routine_definition` (v22.2+) | 7 |
-| `routine_management` | `false` | `build_routine_call_sql`, `routine_create_template`, `drop_routine`. Flip when done. | 7 |
+| `routine_management` | `true` | `build_routine_call_sql`, `routine_create_template`, `drop_routine` | 7 |
 | `triggers` | `false` | Triggers exist from v24.3. Flip after `get_triggers`, `get_trigger_definition`, `create_trigger`, `drop_trigger` are done and version-gated. | later |
 | `connection_string` | `true` | URI parsing, see [01](./01-connection.md) | 1 |
 | `connection_uri_schemes` | `cockroachdb`, `cockroach` | | 1 |

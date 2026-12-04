@@ -366,3 +366,85 @@ fn overload_matching_accepts_both_identity_formats() {
         .unwrap()
         .ends_with("(a INT8)"));
 }
+
+fn arg(mode: &str, value: Option<&str>, raw: bool) -> CallArg {
+    CallArg {
+        mode: mode.into(),
+        value: value.map(str::to_string),
+        is_raw: raw,
+    }
+}
+
+#[test]
+fn call_literals_quote_text_and_trust_only_numbers_as_raw() {
+    assert_eq!(call_arg_literal(&arg("IN", Some("it's"), false)), "'it''s'");
+    assert_eq!(call_arg_literal(&arg("IN", None, false)), "NULL");
+    assert_eq!(call_arg_literal(&arg("IN", Some(""), true)), "NULL");
+    assert_eq!(call_arg_literal(&arg("IN", Some(" 42 "), true)), "42");
+    assert_eq!(call_arg_literal(&arg("IN", Some("-1.5e3"), true)), "-1.5e3");
+    assert_eq!(call_arg_literal(&arg("IN", Some("TRUE"), true)), "true");
+    // A raw box must not be able to add statements.
+    assert_eq!(
+        call_arg_literal(&arg("IN", Some("1); DROP TABLE t; --"), true)),
+        "'1); DROP TABLE t; --'"
+    );
+    // `inf` and `nan` parse as f64 but are not SQL numbers.
+    assert_eq!(call_arg_literal(&arg("IN", Some("inf"), true)), "'inf'");
+    assert_eq!(call_arg_literal(&arg("IN", Some("NaN"), true)), "'NaN'");
+}
+
+#[test]
+fn call_sql_skips_out_parameters_and_picks_the_statement_by_kind() {
+    let args = [
+        arg("IN", Some("1"), true),
+        arg("OUT", None, true),
+        arg("INOUT", Some("x"), false),
+    ];
+    assert_eq!(
+        call_routine_sql("f", "my schema", "do it", &args),
+        "SELECT * FROM \"my schema\".\"do it\"(1, 'x');"
+    );
+    assert_eq!(
+        call_routine_sql("p", "public", "touch", &args[..1]),
+        "CALL \"public\".\"touch\"(1);"
+    );
+    assert_eq!(
+        call_routine_sql("f", "public", "nop", &[]),
+        "SELECT * FROM \"public\".\"nop\"();"
+    );
+}
+
+#[test]
+fn drop_sql_uses_the_given_argument_list_and_never_cascades() {
+    let sql = drop_routine_sql("f", "s", "add", "x INT8, y INT8");
+    assert_eq!(sql, "DROP FUNCTION \"s\".\"add\"(x INT8, y INT8)");
+    assert!(!sql.to_ascii_uppercase().contains("CASCADE"));
+    assert_eq!(
+        drop_routine_sql("p", "s", "pr", ""),
+        "DROP PROCEDURE \"s\".\"pr\"()"
+    );
+}
+
+#[test]
+fn header_args_come_out_whole_including_nested_parentheses() {
+    assert_eq!(
+        header_args("CREATE FUNCTION s.f(d DECIMAL(10,2), m s.mood)\n RETURNS INT8"),
+        Some("d DECIMAL(10,2), m s.mood")
+    );
+    assert_eq!(
+        header_args("CREATE FUNCTION s.f()\n RETURNS INT8"),
+        Some("")
+    );
+    assert_eq!(header_args("CREATE FUNCTION s.f(a INT8"), None);
+    assert_eq!(header_args("no parenthesis"), None);
+}
+
+#[test]
+fn templates_name_the_schema_and_the_kind() {
+    let f = routine_template("f", "my schema");
+    assert!(f.starts_with("CREATE OR REPLACE FUNCTION \"my schema\".new_function("));
+    assert!(f.contains("RETURNS INT8") && f.contains("LANGUAGE SQL"));
+    let p = routine_template("p", "public");
+    assert!(p.starts_with("CREATE OR REPLACE PROCEDURE \"public\".new_procedure("));
+    assert!(!p.contains("RETURNS"));
+}

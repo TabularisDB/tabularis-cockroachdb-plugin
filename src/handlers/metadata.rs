@@ -52,6 +52,23 @@ fn str_param<'a>(params: &'a Value, keys: &[&str]) -> Result<&'a str, PluginErro
         .ok_or_else(|| PluginError::invalid_params(format!("missing parameter '{}'", keys[0])))
 }
 
+/// The requested schema, or the connection's current one. Used by the methods
+/// that only build text and need no connection of their own.
+fn schema_or_default(params: &Value) -> Result<String, PluginError> {
+    if let Some(s) = params
+        .get("schema")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(s.to_string());
+    }
+    let conn = ConnectionParams::from_value(inner_params(params));
+    Ok(client::get_pool(&conn, PoolKind::Metadata)?
+        .server_info()
+        .map(|i| i.current_schema)
+        .unwrap_or_else(|| "public".to_string()))
+}
+
 fn tables_param(params: &Value) -> Option<Vec<String>> {
     params.get("tables").and_then(Value::as_array).map(|a| {
         a.iter()
@@ -451,6 +468,32 @@ pub async fn get_table_ddl(id: Value, params: &Value) -> Value {
     )
 }
 
+/// A routine catalog query. Right after `DROP FUNCTION`, newer servers keep the
+/// descriptor visible in `pg_proc` for a moment and fail any query that evaluates
+/// `pg_get_function_identity_arguments` on it with `function "x" is being dropped`.
+/// The host reloads its routine list immediately after a drop, so wait it out.
+async fn query_routines(
+    c: &Ctx,
+    sql: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> Result<Vec<tokio_postgres::Row>, PluginError> {
+    let mut attempt = 0;
+    loop {
+        match c.client.query(sql, params).await {
+            Err(e) if attempt < 40 && is_being_dropped(&e) => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            other => return Ok(other?),
+        }
+    }
+}
+
+fn is_being_dropped(e: &tokio_postgres::Error) -> bool {
+    e.as_db_error()
+        .is_some_and(|d| d.message().contains("is being dropped"))
+}
+
 fn routine_name_param(params: &Value) -> Result<&str, PluginError> {
     str_param(params, &["routine_name", "routineName", "name"])
 }
@@ -469,11 +512,8 @@ async fn find_routine(
     name: &str,
     identity: Option<&str>,
 ) -> Result<(i64, String), PluginError> {
-    let row = c
-        .client
-        .query_opt(intro::ROUTINE_OID_SQL, &[&c.schema, &name, &identity])
-        .await?;
-    match row {
+    let rows = query_routines(c, intro::ROUTINE_OID_SQL, &[&c.schema, &name, &identity]).await?;
+    match rows.first() {
         Some(r) => Ok((r.get(0), r.get(1))),
         None => Err(PluginError::invalid_params(format!(
             "routine '{}' not found in schema '{}'",
@@ -495,7 +535,7 @@ pub async fn get_routines(id: Value, params: &Value) -> Value {
                 return Ok(json!([]));
             }
             let c = ctx(params).await?;
-            let rows = c.client.query(intro::ROUTINES_SQL, &[&c.schema]).await?;
+            let rows = query_routines(&c, intro::ROUTINES_SQL, &[&c.schema]).await?;
             Ok(Value::Array(
                 rows.iter()
                     .map(|r| {
@@ -546,9 +586,33 @@ pub async fn get_routine_parameters(id: Value, params: &Value) -> Value {
     )
 }
 
-/// A function comes from `pg_get_functiondef(oid)`, which names exactly one
-/// overload. For a procedure it returns only the body on v24.3, so
-/// `SHOW CREATE PROCEDURE` supplies the full statement.
+/// The full `CREATE` statement of one routine. A function comes from
+/// `pg_get_functiondef(oid)`, which names exactly one overload. For a procedure
+/// it returns only the body on v24.3, so `SHOW CREATE PROCEDURE` supplies the
+/// statement and overloads are told apart by argument count.
+async fn routine_statement(
+    c: &Ctx,
+    name: &str,
+    identity: Option<&str>,
+    oid: i64,
+    kind: &str,
+) -> Result<String, PluginError> {
+    if kind == "p" {
+        let sql = format!(
+            "SELECT create_statement::STRING FROM [SHOW CREATE PROCEDURE {}]",
+            intro::qualified(&c.schema, name)
+        );
+        let rows = c.client.query(&sql, &[]).await?;
+        let statements: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+        return Ok(intro::pick_overload(&statements, identity).unwrap_or_default());
+    }
+    // The OID came from the catalog as an integer, so it is safe to inline;
+    // the server would otherwise infer an `oid` parameter that `i64` cannot bind.
+    let sql = format!("SELECT pg_get_functiondef({oid}::OID)::STRING");
+    let row = c.client.query_one(&sql, &[]).await?;
+    Ok(row.get(0))
+}
+
 pub async fn get_routine_definition(id: Value, params: &Value) -> Value {
     result_response(
         id,
@@ -557,22 +621,114 @@ pub async fn get_routine_definition(id: Value, params: &Value) -> Value {
             let identity = identity_args_param(params);
             let c = ctx(params).await?;
             let (oid, kind) = find_routine(&c, name, identity).await?;
-            if kind == "p" {
-                let sql = format!(
-                    "SELECT create_statement::STRING FROM [SHOW CREATE PROCEDURE {}]",
-                    intro::qualified(&c.schema, name)
-                );
-                let rows = c.client.query(&sql, &[]).await?;
-                let statements: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-                return Ok(Value::String(
-                    intro::pick_overload(&statements, identity).unwrap_or_default(),
-                ));
+            Ok(Value::String(
+                routine_statement(&c, name, identity, oid, &kind).await?,
+            ))
+        }
+        .await,
+    )
+}
+
+/// Arguments of a `build_routine_call_sql` request: `{name, mode, value, is_raw}`.
+fn call_args_param(params: &Value) -> Vec<intro::CallArg> {
+    params
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|x| intro::CallArg {
+                    mode: x
+                        .get("mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("IN")
+                        .to_string(),
+                    value: x.get("value").and_then(Value::as_str).map(str::to_string),
+                    is_raw: x.get("is_raw").and_then(Value::as_bool).unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn routine_kind_param(params: &Value) -> &'static str {
+    let t = ["routine_type", "routineType"]
+        .iter()
+        .find_map(|k| params.get(*k).and_then(Value::as_str))
+        .unwrap_or("FUNCTION");
+    if t.eq_ignore_ascii_case("PROCEDURE") {
+        "p"
+    } else {
+        "f"
+    }
+}
+
+/// Text only: the host puts the statement in the editor, the user runs it.
+pub async fn build_routine_call_sql(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let name = routine_name_param(params)?;
+            let schema = schema_or_default(params)?;
+            Ok(Value::String(intro::call_routine_sql(
+                routine_kind_param(params),
+                &schema,
+                name,
+                &call_args_param(params),
+            )))
+        }
+        .await,
+    )
+}
+
+/// Starting text for a new function or procedure. Procedures need v23.2.
+pub async fn routine_create_template(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let kind = routine_kind_param(params);
+            let conn = ConnectionParams::from_value(inner_params(params));
+            let version = client::get_pool(&conn, PoolKind::Metadata)?
+                .server_info()
+                .map(|i| i.version);
+            if let Some(v) = version {
+                if kind == "p" && !v.supports_procedures() {
+                    return Err(PluginError::invalid_params(
+                        "Stored procedures need CockroachDB v23.2 or newer",
+                    ));
+                }
+                if kind == "f" && !v.supports_udf() {
+                    return Err(PluginError::invalid_params(
+                        "User-defined functions need CockroachDB v22.2 or newer",
+                    ));
+                }
             }
-            // The OID came from the catalog as an integer, so it is safe to inline;
-            // the server would otherwise infer an `oid` parameter that `i64` cannot bind.
-            let sql = format!("SELECT pg_get_functiondef({oid}::OID)::STRING");
-            let row = c.client.query_one(&sql, &[]).await?;
-            Ok(Value::String(row.get(0)))
+            let schema = schema_or_default(params)?;
+            Ok(Value::String(intro::routine_template(kind, &schema)))
+        }
+        .await,
+    )
+}
+
+/// Drop one overload. The argument list comes from the routine's own `CREATE`
+/// statement, because `DROP` rejects plain type names for `DECIMAL(10,2)` and
+/// for enum types outside the search path. Never `CASCADE`.
+pub async fn drop_routine(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let name = routine_name_param(params)?;
+            let identity = identity_args_param(params);
+            let c = ctx(params).await?;
+            let (oid, kind) = find_routine(&c, name, identity).await?;
+            let statement = routine_statement(&c, name, identity, oid, &kind).await?;
+            let args = intro::header_args(&statement).ok_or_else(|| {
+                PluginError::invalid_params(format!(
+                    "could not read the argument list of routine '{name}'"
+                ))
+            })?;
+            let sql = intro::drop_routine_sql(&kind, &c.schema, name, args);
+            c.client.execute(&sql, &[]).await?;
+            Ok(Value::Null)
         }
         .await,
     )

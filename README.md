@@ -130,9 +130,11 @@ This is an alpha. These gaps are known and tracked in
   `UNIQUE` constraint is not dropped: the error says so, and the exact
   `... CASCADE` statement is given for the SQL editor.
 - **Not yet listed in the sidebar**: sequences, triggers and database-level
-  multi-region metadata. Routines (functions and procedures, v22.2+) are
-  listed with their parameters and definition, but creating or dropping them
-  from the UI is not supported (`routine_management` stays off).
+  multi-region metadata (the host has no call for them). Routines (functions
+  and procedures, v22.2+ and v23.2+) are listed with their parameters and
+  definition, and can be run, created from a template, edited and dropped.
+  A run's arguments are untyped literals, so an overloaded routine can be
+  ambiguous; add a cast in the editor.
 - **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
   cluster, query cancellation behind a load balancer (the pgwire cancel
   request may reach another node), and a real `40001` retry of an implicit

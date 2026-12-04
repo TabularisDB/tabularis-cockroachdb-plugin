@@ -5,12 +5,13 @@
 Alpha (`0.1.0-alpha.4`). Connection and TLS, schema browsing, result decoding,
 query execution (batches, sessions, cancellation, retries), row editing with
 BLOBs, schema management (create/alter table and column, indexes, foreign
-keys, views), and materialized views (listing, columns, definition, refresh)
-routines (list, parameters, definition), the schema snapshot and `explain_query`
-(text-tree parser) are implemented and tested. Not implemented: sequences,
-multi-region database metadata and routine management; the host has no call
-for the first two yet. The `.tabularium` manifest declares the finished
-driver's capabilities, so a feature it advertises can show an error until it lands.
+keys, views), materialized views (listing, columns, definition, refresh),
+routines (list, parameters, definition, call SQL, create template, drop), the
+schema snapshot and `explain_query` (text-tree parser) are implemented and
+tested. Not implemented: sequences and multi-region database metadata (the host
+has no call for them) and triggers. The `.tabularium` manifest declares the
+finished driver's capabilities, so a feature it advertises can show an error
+until it lands.
 Tracked in issue #16. What to build, and in which order, is specified in
 `docs/architecture/` (start at `docs/architecture/README.md`).
 
