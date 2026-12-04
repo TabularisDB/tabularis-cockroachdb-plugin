@@ -32,14 +32,14 @@ wire protocol, but its catalog, type system, DDL, transaction model, and
 `EXPLAIN` output differ from PostgreSQL in ways that a plain PostgreSQL driver
 gets wrong. This plugin handles those differences natively.
 
-> **Status: alpha (`0.1.0-alpha.5`).** Connecting, browsing the schema, running
-> queries, editing rows and managing tables, columns, indexes, foreign keys and
-> views work, `EXPLAIN` / `EXPLAIN ANALYZE` render as visual plans, and
-> functions and procedures can be browsed, run, created and dropped. A few
-> metadata views are not implemented yet; see
-> [Known limitations](#known-limitations).
-> The `.tabularium` manifest declares the capabilities of the finished driver,
-> so a few features it advertises still return an error until they land.
+> **Status: stable (`1.0.0`).** Connecting (including TLS and certificate
+> auth), browsing the schema, running queries with cancellation and retries,
+> editing rows, managing tables, columns, indexes, foreign keys and views,
+> materialized views, `EXPLAIN` / `EXPLAIN ANALYZE` as visual plans, and
+> browsing, running, creating and dropping functions and procedures all work.
+> Sequences, triggers and database-level multi-region metadata are not
+> available; see [Known limitations](#known-limitations). The `.tabularium`
+> manifest advertises only what is implemented.
 > Implementation follows [`docs/architecture`](./docs/architecture/README.md).
 >
 > **Requires Tabularis v0.29.0 or later** (column comments and connection
@@ -109,7 +109,7 @@ Planned (see [Known limitations](#known-limitations)):
 
 ## Known limitations
 
-This is an alpha. These gaps are known and tracked in
+These gaps are known and tracked in
 [#16](https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues/16):
 
 - **`EXPLAIN` shows the plan tree only.** `EXPLAIN` and `EXPLAIN ANALYZE` render
@@ -137,7 +137,8 @@ This is an alpha. These gaps are known and tracked in
   A run's arguments are untyped literals, so an overloaded routine can be
   ambiguous; add a cast in the editor.
 - **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
-  cluster, query cancellation behind a load balancer (the pgwire cancel
+  cluster, a connection through an SSH tunnel set up by the host, query
+  cancellation behind a load balancer (the pgwire cancel
   request may reach another node), and a real `40001` retry of an implicit
   statement, which could not be provoked on the tested releases. The retry
   rules themselves have unit tests.
@@ -294,9 +295,9 @@ PR description for breaking changes that don't fit in the title.
 
 Every PR also needs exactly one `prerelease:alpha`, `prerelease:beta`,
 `prerelease:rc`, or `prerelease:stable` label, so CI knows which release
-channel to target when it suggests the next version. Until the driver is
-feature-complete (the remaining metadata views are still open), use
-`prerelease:alpha`.
+channel to target when it suggests the next version. Use `prerelease:stable`
+for normal changes; `alpha`, `beta` or `rc` are for preview builds of the next
+version.
 
 | PR title type | Version impact |
 | --- | --- |

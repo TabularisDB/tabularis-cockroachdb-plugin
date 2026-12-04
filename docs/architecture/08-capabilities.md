@@ -2,7 +2,7 @@
 
 The manifest (`.tabularium`) declares what the finished driver supports. This
 table lists, for each flag, the RPC methods that must work before the flag is
-honest. During the alpha some of them are still stubs.
+honest. Every flag set to `true` has all of them implemented.
 
 ## Capability flags
 

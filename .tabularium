@@ -2,7 +2,7 @@
   "$schema": "https://registry.tabularis.dev/manifest.schema.json?kind=driver",
   "id": "cockroachdb",
   "name": "CockroachDB",
-  "version": "0.1.0-alpha.5",
+  "version": "1.0.0",
   "description": "CockroachDB driver for Tabularis: browse databases, schemas, tables, views, materialized views, and routines; run queries with EXPLAIN plans and automatic transaction-retry handling; edit rows and generate CockroachDB-native DDL.",
   "screenshots": [
     {
