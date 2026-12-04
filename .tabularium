@@ -13,7 +13,7 @@
     {
       "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/02-connection-form.png",
       "caption": "CockroachDB connection form",
-      "alt": "Connection form with host, port 26257, user root and a successful connection test"
+      "alt": "Connection form for CockroachDB v1.1.0 with host, port 26257, user root and a successful connection test"
     },
     {
       "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/03-schema-browser.png",
@@ -24,6 +24,16 @@
       "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/04-query-results.png",
       "caption": "Paginated query results",
       "alt": "A CockroachDB query result grid with automatic pagination and export options"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/05-visual-explain.png",
+      "caption": "Visual Explain for CockroachDB plans",
+      "alt": "Visual Explain graph of an EXPLAIN ANALYZE join with row counts, timings and a node details panel"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/07-routines.png",
+      "caption": "Functions, procedures and their definitions",
+      "alt": "Explorer listing the functions and procedures of a schema with their parameters, next to a function definition"
     }
   ],
   "category": "database",
