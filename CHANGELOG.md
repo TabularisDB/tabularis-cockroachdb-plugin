@@ -9,6 +9,20 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- Certificate failures now say what to do. An untrusted server certificate
+  (including the macOS verifier's `not standards compliant: -67901`) points at
+  `ssl_ca`; a host name that is not in the certificate points at `verify-ca`;
+  a client key that does not match its certificate says so. The original error
+  text is kept after the explanation.
+
+### Added
+
+- `scripts/secure-mode/run.sh`: starts a secure local node and runs 21
+  connection scenarios and the main operations (including query cancellation)
+  over TLS. Run on CockroachDB `latest` and `v24.3`; all pass.
+
 ## [0.1.0-alpha.5] - 2026-12-04
 
 Adds functions and procedures (browse, run, create from a template, edit, drop)
