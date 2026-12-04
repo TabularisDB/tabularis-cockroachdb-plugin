@@ -63,6 +63,7 @@ build-ui:
 dev-install: build
     mkdir -p ~/.local/share/tabularis/plugins/drivers/cockroachdb
     target_dir="$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"; \
+    rm -f ~/.local/share/tabularis/plugins/drivers/cockroachdb/cockroachdb-plugin; \
     cp "$target_dir/debug/cockroachdb-plugin" ~/.local/share/tabularis/plugins/drivers/cockroachdb/
     cp .tabularium ~/.local/share/tabularis/plugins/drivers/cockroachdb/
     @if [ -d locales ]; then \
@@ -79,8 +80,13 @@ dev-install: build
 [macos]
 dev-install: build
     mkdir -p "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb"
+    # Replace the file instead of overwriting it in place: macOS caches a binary's code
+    # signature per file, and a plugin overwritten in place is killed on its next start
+    # ("Code Signature Invalid"), which the host reports as "Plugin process channel closed".
     target_dir="$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"; \
-    cp "$target_dir/debug/cockroachdb-plugin" "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/"
+    rm -f "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/cockroachdb-plugin"; \
+    cp "$target_dir/debug/cockroachdb-plugin" "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/"; \
+    codesign --force --sign - "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/cockroachdb-plugin"
     cp .tabularium "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/"
     @if [ -d locales ]; then \
         mkdir -p "$HOME/Library/Application Support/tabularis/plugins/drivers/cockroachdb/locales"; \
