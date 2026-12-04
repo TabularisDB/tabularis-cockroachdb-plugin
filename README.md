@@ -32,9 +32,10 @@ wire protocol, but its catalog, type system, DDL, transaction model, and
 `EXPLAIN` output differ from PostgreSQL in ways that a plain PostgreSQL driver
 gets wrong. This plugin handles those differences natively.
 
-> **Status: alpha (`0.1.0-alpha.3`).** Connecting, browsing the schema, running
+> **Status: alpha (`0.1.0-alpha.4`).** Connecting, browsing the schema, running
 > queries, editing rows and managing tables, columns, indexes, foreign keys and
-> views work. `EXPLAIN` and a few metadata views are not implemented yet; see
+> views work, and `EXPLAIN` / `EXPLAIN ANALYZE` render as visual plans. A few
+> metadata views are not implemented yet; see
 > [Known limitations](#known-limitations).
 > The `.tabularium` manifest declares the capabilities of the finished driver,
 > so a few features it advertises still return an error until they land.
@@ -102,8 +103,6 @@ Available in this release:
 
 Planned (see [Known limitations](#known-limitations)):
 
-- **EXPLAIN**: `EXPLAIN` and `EXPLAIN ANALYZE` rendered as visual plans,
-  including distributed execution details.
 - **More metadata**: sequences, user-defined functions, multi-region
   awareness (table localities, database regions, survival goals) and the
   schema snapshot behind the ER diagram.
@@ -113,8 +112,9 @@ Planned (see [Known limitations](#known-limitations)):
 This is an alpha. These gaps are known and tracked in
 [#16](https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues/16):
 
-- **`EXPLAIN` is not implemented.** The explain button returns a
-  "Method not found" error.
+- **`EXPLAIN` shows the plan tree only.** `EXPLAIN` and `EXPLAIN ANALYZE` render
+  in Visual Explain. `EXPLAIN (DISTSQL)`, `(OPT)` and statement bundles are left
+  to the SQL editor, and CockroachDB prints no costs, so cost columns are empty.
 - **Schema management follows what the host's dialogs send.** CockroachDB
   options they do not offer are not generated: `STORING`, hash-sharded,
   inverted and partial indexes, `NOT VALID` foreign keys, comments on tables and
@@ -291,7 +291,7 @@ PR description for breaking changes that don't fit in the title.
 Every PR also needs exactly one `prerelease:alpha`, `prerelease:beta`,
 `prerelease:rc`, or `prerelease:stable` label, so CI knows which release
 channel to target when it suggests the next version. Until the driver is
-feature-complete (DDL generation and `EXPLAIN` are still open), use
+feature-complete (the remaining metadata views are still open), use
 `prerelease:alpha`.
 
 | PR title type | Version impact |
