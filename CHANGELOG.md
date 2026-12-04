@@ -9,6 +9,12 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Registry screenshots of Visual Explain (`05`) and of the routines with their
+  parameters and a definition (`07`); the connection form (`02`) is retaken on
+  `1.1.0` with the current description.
+
 ## [1.1.0] - 2026-12-04
 
 Adds CockroachDB-specific autocomplete in the SQL editor. Tested against
