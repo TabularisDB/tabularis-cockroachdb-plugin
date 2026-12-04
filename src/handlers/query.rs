@@ -502,7 +502,7 @@ pub async fn explain_query(id: Value, params: &Value) -> Value {
                 if plan.execution_time_ms.is_none() && analyze {
                     plan.execution_time_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
                 }
-                ok_response(id, plan.to_value(query))
+                ok_response(id, plan.to_value(query, &lines.join("\n")))
             }
             Err(e) => error_response(
                 id,

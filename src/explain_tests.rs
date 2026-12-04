@@ -121,7 +121,7 @@ fn analyze_reads_timings_and_actual_counts() {
     assert_eq!(plan.root.actual_rows, Some(31));
     assert_eq!(plan.root.children[0].actual_rows, Some(100));
     assert_eq!(plan.root.extra["maximum memory usage"], "20 KiB");
-    let v = plan.to_value("SELECT 1");
+    let v = plan.to_value("SELECT 1", "raw");
     assert_eq!(v["has_analyze_data"], true);
     assert_eq!(v["root"]["children"][0]["extra"]["KV time"], "1ms");
 }
@@ -149,7 +149,9 @@ fn thousands_separators_are_stripped() {
 
 #[test]
 fn plan_without_analyze_data_says_so() {
-    let v = parse_plan(&lines(FILTER_SCAN)).unwrap().to_value("q");
+    let v = parse_plan(&lines(FILTER_SCAN))
+        .unwrap()
+        .to_value("q", "raw");
     assert_eq!(v["has_analyze_data"], false);
     assert!(v["root"]["total_cost"].is_null());
     assert_eq!(v["original_query"], "q");
@@ -218,4 +220,25 @@ fn flag_attributes_without_a_value_are_kept() {
     .unwrap();
     assert_eq!(plan.root.join_type.as_deref(), Some("inner"));
     assert_eq!(plan.root.extra["left cols are key"], true);
+}
+
+#[test]
+fn every_node_has_a_unique_id_and_the_raw_text_is_kept() {
+    let v = parse_plan(&lines(SUBQUERY))
+        .unwrap()
+        .to_value("q", "the raw text");
+    fn ids(n: &Value, out: &mut Vec<String>) {
+        out.push(n["id"].as_str().unwrap().to_string());
+        for c in n["children"].as_array().unwrap() {
+            ids(c, out);
+        }
+    }
+    let mut all = Vec::new();
+    ids(&v["root"], &mut all);
+    assert_eq!(all[0], "node_0");
+    let mut dedup = all.clone();
+    dedup.sort();
+    dedup.dedup();
+    assert_eq!(dedup.len(), all.len(), "ids repeat: {all:?}");
+    assert_eq!(v["raw_output"], "the raw text");
 }

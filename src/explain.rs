@@ -23,8 +23,14 @@ pub struct PlanNode {
 }
 
 impl PlanNode {
-    fn to_value(&self) -> Value {
+    /// `counter` numbers nodes in pre-order (`node_0`, `node_1`, ...). The host
+    /// keys its graph and statistics on this id, so every node needs a unique one.
+    fn to_value(&self, counter: &mut usize) -> Value {
+        let id = format!("node_{counter}");
+        *counter += 1;
+        let children: Vec<Value> = self.children.iter().map(|c| c.to_value(counter)).collect();
         json!({
+            "id": id,
             "node_type": self.node_type,
             "relation": self.relation,
             // CockroachDB prints no costs in EXPLAIN.
@@ -41,7 +47,7 @@ impl PlanNode {
             "join_type": self.join_type,
             "hash_condition": self.hash_condition,
             "extra": Value::Object(self.extra.clone()),
-            "children": self.children.iter().map(PlanNode::to_value).collect::<Vec<_>>(),
+            "children": children,
         })
     }
 
@@ -58,9 +64,11 @@ pub struct ParsedPlan {
 }
 
 impl ParsedPlan {
-    pub fn to_value(&self, query: &str) -> Value {
+    /// `raw_output` is the server's text, shown on the host's Raw Output tab.
+    pub fn to_value(&self, query: &str, raw_output: &str) -> Value {
         json!({
-            "root": self.root.to_value(),
+            "root": self.root.to_value(&mut 0),
+            "raw_output": raw_output,
             "planning_time_ms": self.planning_time_ms,
             "execution_time_ms": self.execution_time_ms,
             "original_query": query,
