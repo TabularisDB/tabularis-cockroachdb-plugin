@@ -18,6 +18,7 @@ honest. Every flag set to `true` has all of them implemented.
 | `connection_uri_schemes` | `cockroachdb`, `cockroach` | | 1 |
 | `identifier_quote` | `"` | | |
 | `sql_dialect` | `postgres` | Lexing matches: `'` strings, `"` identifiers, `$$` quoting, nested comments | |
+| `sql_syntax` | `extends: postgres`, `keywords`, `functions` | Autocomplete vocabulary only: the quote, comment and escape rules come from the PostgreSQL preset. Older hosts ignore it and keep `sql_dialect`. See [Autocomplete vocabulary](#autocomplete-vocabulary). | |
 | `supports_ssl` | `true` | TLS modes, CA and client certificates | 1 |
 | `explain` | `true` | `explain_query`, see [06](./06-explain.md) | 6 |
 | `readonly` | `false` | `insert_record`, `update_record`, `delete_record` | 4 |
@@ -87,3 +88,29 @@ empty result.
 `min_runtime_version` is `0.29.0`, the first release with `column_comments`
 and `connection_fields` in the manifest. Raise it when the driver starts
 depending on a newer host feature (for example a raw EXPLAIN parser bundle).
+
+## Autocomplete vocabulary
+
+`capabilities.sql_syntax` adds words to the editor's completions. It extends the
+`postgres` preset, so PostgreSQL entries, lexing and formatting stay as they are,
+and it only exists in the manifest, so it applies to this plugin's connections.
+No RPC method is involved.
+
+The host drops a descriptor that breaks its limits (at most 1000 entries of up to
+64 characters; an ASCII letter or `_` first, then letters, digits, `_`, `$`, `.`
+or single inner spaces) and keeps the preset, so a bad entry loses all of it.
+`src/manifest_tests.rs` checks those limits on every `cargo test`.
+
+Adding a keyword or a function:
+
+- **Keyword**: add it to `capabilities.sql_syntax.keywords` and a statement that
+  uses it to `KEYWORD_STATEMENTS` in `tests/live_db.rs`. The live test sends the
+  statement to the server and fails on a syntax error (SQLSTATE `42601`); any
+  other failure (no multi-region setup, no such job) still proves the parser
+  accepts it. A test fails when a keyword has no statement.
+- **Function**: add it to `functions`. The live test checks that it exists in
+  `pg_proc`. CI runs both tests on v24.3 and the latest release, so an entry
+  that exists on only one of them fails.
+- Leave out `crdb_internal` functions (blocked by default on newer releases:
+  "unsupported in production"), `experimental_*` aliases (deprecated), and
+  anything PostgreSQL already provides.

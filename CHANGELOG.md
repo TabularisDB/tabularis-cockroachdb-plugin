@@ -9,6 +9,25 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- **CockroachDB autocomplete vocabulary** (#24): `capabilities.sql_syntax`
+  extends the PostgreSQL preset with 59 keywords (`AS OF SYSTEM TIME`,
+  `REGIONAL BY ROW`, `STORING`, `UPSERT`, `RETURNING NOTHING`, `SHOW JOBS`,
+  `SPLIT AT`, `BACKUP`, ...) and 19 functions (`unique_rowid`,
+  `follower_read_timestamp`, `with_max_staleness`, `gateway_region`, ...).
+  - Every keyword is sent to CockroachDB v24.3 and the latest release inside a
+    real statement and must be accepted by the parser; every function must exist
+    in `pg_proc`. The live tests run on both CI versions, and a keyword without a
+    verifying statement fails a test.
+  - `crdb_internal` functions are left out (newer releases block them by
+    default) as are the deprecated `experimental_*` aliases.
+  - Only vocabulary is declared; quotes, comments and escapes still come from the
+    PostgreSQL preset. A host that predates `sql_syntax` ignores the descriptor
+    and keeps the PostgreSQL completions.
+  - `src/manifest_tests.rs` checks the host's entry limits on every
+    `cargo test`.
+
 ## [1.0.0] - 2026-12-04
 
 The first stable release. Everything the manifest advertises is implemented and

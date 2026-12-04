@@ -2958,3 +2958,163 @@ fn drop_of_an_unknown_routine_is_an_error() {
     seed();
     assert!(rpc("drop_routine", p).get("error").is_some());
 }
+
+// ---- `sql_syntax` vocabulary (issue #24) ------------------------------------
+
+/// Every manifest keyword, with a statement that uses it. The statement must be accepted by the parser
+/// (any failure but SQLSTATE 42601); `{DB}` and `{S}` are the scratch database and schema.
+const KEYWORD_STATEMENTS: &[(&str, &str)] = &[
+    ("AS OF SYSTEM TIME", "SELECT * FROM {S}.t AS OF SYSTEM TIME '-1s'"),
+    ("REGIONAL BY ROW", "ALTER TABLE {S}.t SET LOCALITY REGIONAL BY ROW"),
+    ("REGIONAL BY TABLE", "ALTER TABLE {S}.t SET LOCALITY REGIONAL BY TABLE IN PRIMARY REGION"),
+    ("SET LOCALITY", "ALTER TABLE {S}.t SET LOCALITY GLOBAL"),
+    ("LOCALITY GLOBAL", "CREATE TABLE {S}.g (a INT PRIMARY KEY) LOCALITY GLOBAL"),
+    ("PRIMARY REGION", "ALTER DATABASE {DB} SET PRIMARY REGION \"us-east1\""),
+    ("ADD REGION", "ALTER DATABASE {DB} ADD REGION \"us-east1\""),
+    ("DROP REGION", "ALTER DATABASE {DB} DROP REGION \"us-east1\""),
+    ("SURVIVE REGION FAILURE", "ALTER DATABASE {DB} SURVIVE REGION FAILURE"),
+    ("SURVIVE ZONE FAILURE", "ALTER DATABASE {DB} SURVIVE ZONE FAILURE"),
+    ("PLACEMENT RESTRICTED", "ALTER DATABASE {DB} PLACEMENT RESTRICTED"),
+    ("STORING", "CREATE INDEX i_storing ON {S}.t (b) STORING (c)"),
+    ("USING HASH", "CREATE INDEX i_hash ON {S}.t (b) USING HASH"),
+    ("INVERTED INDEX", "CREATE INVERTED INDEX i_inv ON {S}.j (data)"),
+    ("NOT VISIBLE", "CREATE INDEX i_nv ON {S}.t (c) NOT VISIBLE"),
+    ("RETURNING NOTHING", "INSERT INTO {S}.t VALUES (900, 1, 'x') RETURNING NOTHING"),
+    ("UPSERT", "UPSERT INTO {S}.t VALUES (901, 1, 'x')"),
+    ("SHOW JOBS", "SHOW JOBS"),
+    ("SHOW RANGES", "SHOW RANGES FROM TABLE {S}.t"),
+    ("SHOW REGIONS", "SHOW REGIONS"),
+    ("SHOW SURVIVAL GOAL", "SHOW SURVIVAL GOAL FROM DATABASE {DB}"),
+    ("SHOW CREATE", "SHOW CREATE TABLE {S}.t"),
+    ("SHOW COLUMNS", "SHOW COLUMNS FROM {S}.t"),
+    ("SHOW INDEXES", "SHOW INDEXES FROM {S}.t"),
+    ("SHOW CONSTRAINTS", "SHOW CONSTRAINTS FROM {S}.t"),
+    ("SHOW STATISTICS", "SHOW STATISTICS FOR TABLE {S}.t"),
+    ("SHOW SESSIONS", "SHOW SESSIONS"),
+    ("SHOW CLUSTER SETTING", "SHOW CLUSTER SETTING version"),
+    ("SHOW ZONE CONFIGURATION", "SHOW ZONE CONFIGURATION FROM TABLE {S}.t"),
+    ("SHOW ENUMS", "SHOW ENUMS"),
+    ("SHOW GRANTS", "SHOW GRANTS ON TABLE {S}.t"),
+    ("SHOW SCHEDULES", "SHOW SCHEDULES"),
+    ("SHOW TRANSACTION STATUS", "SHOW TRANSACTION STATUS"),
+    ("SHOW CHANGEFEED JOBS", "SHOW CHANGEFEED JOBS"),
+    ("SHOW BACKUP", "SHOW BACKUP FROM LATEST IN 'nodelocal://1/live_syntax_none'"),
+    ("CANCEL JOB", "CANCEL JOB 1"),
+    ("PAUSE JOB", "PAUSE JOB 1"),
+    ("RESUME JOB", "RESUME JOB 1"),
+    ("CANCEL QUERY", "CANCEL QUERY '00000000000000000000000000000000'"),
+    ("CANCEL SESSION", "CANCEL SESSION '00000000000000000000000000000000'"),
+    ("SET CLUSTER SETTING", "SET CLUSTER SETTING no.such.setting = 1"),
+    ("CREATE STATISTICS", "CREATE STATISTICS st_demo FROM {S}.t"),
+    ("CREATE CHANGEFEED", "CREATE CHANGEFEED FOR TABLE {S}.nope INTO 'null://'"),
+    ("CREATE SCHEDULE FOR BACKUP", "CREATE SCHEDULE FOR BACKUP TABLE {S}.nope INTO 'nodelocal://1/live_syntax_sched' RECURRING '@daily'"),
+    ("SPLIT AT", "ALTER TABLE {S}.t SPLIT AT VALUES (5)"),
+    ("UNSPLIT AT", "ALTER TABLE {S}.t UNSPLIT AT VALUES (5)"),
+    ("SCATTER", "ALTER TABLE {S}.t SCATTER"),
+    ("CONFIGURE ZONE", "ALTER TABLE {S}.t CONFIGURE ZONE USING gc.ttlseconds = 90000"),
+    ("ALTER PRIMARY KEY", "ALTER TABLE {S}.t ALTER PRIMARY KEY USING COLUMNS (a)"),
+    ("FAMILY", "CREATE TABLE {S}.f (a INT PRIMARY KEY, b INT, FAMILY f1 (a), FAMILY f2 (b))"),
+    ("DISTSQL", "EXPLAIN (DISTSQL) SELECT 1"),
+    ("BACKUP", "BACKUP DATABASE {DB} INTO 'nodelocal://1/live_syntax_bk'"),
+    ("RESTORE", "RESTORE DATABASE {DB} FROM LATEST IN 'nodelocal://1/live_syntax_bk'"),
+    ("IMPORT INTO", "IMPORT INTO {S}.t CSV DATA ('nodelocal://1/live_syntax_none.csv')"),
+    ("EXPORT INTO", "EXPORT INTO CSV 'nodelocal://1/live_syntax_exp' FROM SELECT 1"),
+    ("SET TRANSACTION PRIORITY", "SET TRANSACTION PRIORITY HIGH"),
+    ("BEGIN PRIORITY", "BEGIN PRIORITY HIGH"),
+    ("ttl_expire_after", "ALTER TABLE {S}.t SET (ttl_expire_after = '3 months')"),
+    ("bucket_count", "CREATE INDEX i_bc ON {S}.t (b) USING HASH WITH (bucket_count = 8)"),
+];
+
+const SYNTAX_DB: &str = "live_syntax_db";
+
+fn manifest_syntax() -> Value {
+    let m: Value = serde_json::from_str(include_str!("../.tabularium")).unwrap();
+    m["capabilities"]["sql_syntax"].clone()
+}
+
+fn manifest_words(list: &str) -> Vec<String> {
+    manifest_syntax()[list]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A statement through the plugin, without asserting on the outcome.
+fn run_raw(sql: &str) -> Option<Value> {
+    let mut p = conn("disable")?;
+    p["params"]["database"] = json!("defaultdb");
+    p["query"] = json!(sql);
+    Some(rpc("execute_query", p))
+}
+
+/// Every manifest keyword has a statement, and no statement outlives its keyword.
+/// Needs no server, so a new keyword cannot be added without a check.
+#[test]
+fn every_sql_syntax_keyword_has_a_verifying_statement() {
+    let mut in_manifest = manifest_words("keywords");
+    let mut covered: Vec<String> = KEYWORD_STATEMENTS
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .collect();
+    in_manifest.sort();
+    covered.sort();
+    assert_eq!(in_manifest, covered);
+}
+
+/// The parser of every supported release accepts each keyword in a real
+/// statement. A statement may fail for any other reason (no multi-region
+/// setup, no such job); only a syntax error (SQLSTATE 42601) fails the test.
+#[test]
+fn sql_syntax_keywords_are_accepted_by_the_server_parser() {
+    if live_node().is_none() {
+        return;
+    }
+    let s = format!("{SYNTAX_DB}.public");
+    for setup in [
+        format!("DROP DATABASE IF EXISTS {SYNTAX_DB} CASCADE"),
+        format!("CREATE DATABASE {SYNTAX_DB}"),
+        format!("CREATE TABLE {s}.t (a INT PRIMARY KEY, b INT, c STRING)"),
+        format!("CREATE TABLE {s}.j (id INT PRIMARY KEY, data JSONB)"),
+    ] {
+        let r = run_raw(&setup).unwrap();
+        assert!(r.get("error").is_none(), "{setup}: {r}");
+    }
+    let mut rejected = Vec::new();
+    for (keyword, template) in KEYWORD_STATEMENTS {
+        let sql = template.replace("{DB}", SYNTAX_DB).replace("{S}", &s);
+        let r = run_raw(&sql).unwrap();
+        let text = r["error"]["message"].as_str().unwrap_or("");
+        if text.contains("SQLSTATE 42601") {
+            rejected.push(format!("{keyword}: {sql} -> {text}"));
+        }
+    }
+    let _ = run_raw(&format!("DROP DATABASE IF EXISTS {SYNTAX_DB} CASCADE"));
+    assert!(
+        rejected.is_empty(),
+        "the parser rejected:\n{}",
+        rejected.join("\n")
+    );
+}
+
+#[test]
+fn sql_syntax_functions_exist_on_the_server() {
+    let Some(r) = run_raw(
+        "SELECT DISTINCT p.proname FROM pg_catalog.pg_proc p \
+         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pg_catalog'",
+    ) else {
+        return;
+    };
+    let known: std::collections::BTreeSet<String> = r["result"]["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no rows: {r}"))
+        .iter()
+        .map(|row| row[0].as_str().unwrap().to_string())
+        .collect();
+    let missing: Vec<String> = manifest_words("functions")
+        .into_iter()
+        .filter(|f| !known.contains(f))
+        .collect();
+    assert!(missing.is_empty(), "not found in pg_proc: {missing:?}");
+}

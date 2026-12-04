@@ -23,6 +23,8 @@ mod explain;
 mod extract;
 mod handlers;
 mod introspection;
+#[cfg(test)]
+mod manifest_tests;
 mod models;
 mod retry;
 mod rpc;

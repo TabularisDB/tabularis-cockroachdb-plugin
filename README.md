@@ -101,6 +101,15 @@ Available in this release:
   generated SQL before it runs. Types, defaults and view queries are checked so
   they cannot end the statement or start a comment, names are always quoted, and
   drops never cascade.
+- **Autocomplete vocabulary**: on top of the PostgreSQL completions, the editor
+  suggests CockroachDB keywords (`AS OF SYSTEM TIME`, `REGIONAL BY ROW`,
+  `STORING`, `UPSERT`, `RETURNING NOTHING`, `SHOW JOBS`, `SPLIT AT`, `BACKUP`
+  and more) and functions (`unique_rowid`, `follower_read_timestamp`,
+  `with_max_staleness`, `gateway_region`, ...). Every entry was checked against
+  CockroachDB v24.3 and the latest release; `crdb_internal` functions are left
+  out because newer releases block them by default. It needs a Tabularis that
+  reads `capabilities.sql_syntax`; an older host ignores it and keeps the
+  plain PostgreSQL completions.
 
 Planned (see [Known limitations](#known-limitations)):
 
