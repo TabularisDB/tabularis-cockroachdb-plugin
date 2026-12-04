@@ -393,26 +393,30 @@ fn input_arg_count(args: &str) -> usize {
         .count()
 }
 
-/// Number of input arguments in the header of a
-/// `CREATE FUNCTION|PROCEDURE name(args)` statement.
-fn header_arg_count(statement: &str) -> Option<usize> {
+/// The argument list of a `CREATE FUNCTION|PROCEDURE name(args)` statement,
+/// without the outer parentheses. `DROP` accepts it verbatim (names, modes,
+/// `DECIMAL(10,2)`, qualified enum types), which plain type names do not.
+pub fn header_args(statement: &str) -> Option<&str> {
     let start = statement.find('(')?;
     let mut depth = 0usize;
-    let mut end = None;
     for (i, c) in statement[start..].char_indices() {
         match c {
             '(' => depth += 1,
             ')' => {
                 depth -= 1;
                 if depth == 0 {
-                    end = Some(start + i);
-                    break;
+                    return Some(&statement[start + 1..start + i]);
                 }
             }
             _ => {}
         }
     }
-    Some(input_arg_count(&statement[start + 1..end?]))
+    None
+}
+
+/// Number of input arguments in the header of a routine statement.
+fn header_arg_count(statement: &str) -> Option<usize> {
+    header_args(statement).map(input_arg_count)
 }
 
 /// Several overloads come back from one `SHOW CREATE`: choose the statement whose
@@ -428,6 +432,83 @@ pub fn pick_overload(statements: &[String], identity_args: Option<&str>) -> Opti
             .cloned()
     });
     matching.or_else(|| statements.first().cloned())
+}
+
+/// `DROP FUNCTION|PROCEDURE schema.name(args)`. Never `CASCADE`: a routine other
+/// objects depend on is reported by the server instead of taking them along.
+pub fn drop_routine_sql(prokind: &str, schema: &str, name: &str, args: &str) -> String {
+    let kind = if prokind == "p" {
+        "PROCEDURE"
+    } else {
+        "FUNCTION"
+    };
+    format!("DROP {kind} {}({args})", qualified(schema, name))
+}
+
+/// One argument the user filled in for a routine call.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CallArg {
+    pub mode: String,
+    pub value: Option<String>,
+    pub is_raw: bool,
+}
+
+/// SQL text for one argument. A raw value is only trusted when it is a number,
+/// a boolean or `NULL`: the host marks numeric types raw, but a value typed into
+/// that box must not be able to add statements.
+pub fn call_arg_literal(arg: &CallArg) -> String {
+    let Some(value) = arg.value.as_deref() else {
+        return "NULL".to_string();
+    };
+    let trimmed = value.trim();
+    if arg.is_raw {
+        let is_number = !trimmed.is_empty()
+            && trimmed.parse::<f64>().is_ok()
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'));
+        let lower = trimmed.to_ascii_lowercase();
+        return match lower.as_str() {
+            "" => "NULL".to_string(),
+            "true" | "false" | "null" => lower,
+            _ if is_number => trimmed.to_string(),
+            _ => format!("'{}'", value.replace('\'', "''")),
+        };
+    }
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// The statement the host puts in the editor to run a routine. `OUT` parameters
+/// are results, not inputs. A function is read with `SELECT * FROM` so a
+/// table-valued or multi-column result shows its columns; a procedure is `CALL`ed.
+pub fn call_routine_sql(prokind: &str, schema: &str, name: &str, args: &[CallArg]) -> String {
+    let list = args
+        .iter()
+        .filter(|a| !a.mode.eq_ignore_ascii_case("OUT"))
+        .map(call_arg_literal)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let target = qualified(schema, name);
+    if prokind == "p" {
+        format!("CALL {target}({list});")
+    } else {
+        format!("SELECT * FROM {target}({list});")
+    }
+}
+
+/// Starting text for "new function" / "new procedure" in the host.
+pub fn routine_template(prokind: &str, schema: &str) -> String {
+    if prokind == "p" {
+        format!(
+            "CREATE OR REPLACE PROCEDURE {}.new_procedure(arg INT8)\nLANGUAGE SQL\nAS $$\n  SELECT arg;\n$$;\n",
+            quote_ident(schema)
+        )
+    } else {
+        format!(
+            "CREATE OR REPLACE FUNCTION {}.new_function(arg INT8)\nRETURNS INT8\nLANGUAGE SQL\nAS $$\n  SELECT arg + 1;\n$$;\n",
+            quote_ident(schema)
+        )
+    }
 }
 
 /// Raw row of `SHOW INDEXES`.

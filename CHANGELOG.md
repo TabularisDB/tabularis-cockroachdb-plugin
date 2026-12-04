@@ -11,6 +11,22 @@ release workflow publishes that section as the GitHub release notes.
 
 ### Added
 
+- **Routine management** (`routine_management` is now `true`):
+  `build_routine_call_sql`, `routine_create_template` and `drop_routine`.
+  - The call statement is `SELECT * FROM schema.fn(...)` for a function and
+    `CALL schema.proc(...)` for a procedure. `OUT` parameters are skipped. A
+    value marked raw is trusted only when it is a number, a boolean or `NULL`;
+    anything else is quoted as text, so the value box cannot add statements.
+  - The template is `CREATE OR REPLACE FUNCTION` or `PROCEDURE` in the chosen
+    schema; procedures are refused before v23.2.
+  - Dropping copies the argument list from the routine's own `CREATE`
+    statement, because `DROP` rejects `numeric` for `DECIMAL(10,2)` and an enum
+    type outside the search path. Only the chosen overload goes, and never
+    with `CASCADE`.
+  - Routine listing waits briefly while a just-dropped routine is still
+    visible in the catalog, where newer servers fail with `function "x" is
+    being dropped`; the host reloads the list right after a drop.
+
 - **Routines**: `get_routines`, `get_routine_parameters` and
   `get_routine_definition` for user-defined functions and procedures
   (v22.2+). Overloads are told apart by `pg_proc` OID; `identity_args` is

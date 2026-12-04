@@ -289,6 +289,15 @@ CREATE MATERIALIZED VIEW <schema>.<view> AS <select>
   `LANGUAGE PLpgSQL` from v23.2. Procedures (`CREATE PROCEDURE`, `CALL`)
   from v23.2.
 
-- `drop_routine`: `DROP FUNCTION <schema>.<name>(<arg types>)` with the
-  argument types, to select one overload.
-- `routine_management` stays `false` in the manifest until these are done.
+- `drop_routine`: `DROP FUNCTION|PROCEDURE <schema>.<name>(<args>)`. The
+  argument list is copied from the routine's own `CREATE` statement
+  (`pg_get_functiondef(oid)` for a function, `SHOW CREATE PROCEDURE` for a
+  procedure), not rebuilt from type names: `DROP` rejects `numeric` for a
+  `DECIMAL(10,2)` argument, and an enum type is not found outside the search
+  path. Names, modes, modifiers and qualified types are accepted verbatim on
+  v24.3 and later. Never `CASCADE`.
+- `build_routine_call_sql`: text only. A function is `SELECT * FROM
+  <schema>.<name>(...)`, a procedure `CALL <schema>.<name>(...);`. `OUT`
+  parameters are skipped. A value marked raw is trusted only when it is a
+  number, a boolean or `NULL`; anything else is quoted as text.
+- `routine_management` is `true` in the manifest.
