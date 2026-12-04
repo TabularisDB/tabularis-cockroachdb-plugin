@@ -19,6 +19,7 @@ mod client;
 mod crud;
 mod ddl;
 mod error;
+mod explain;
 mod extract;
 mod handlers;
 mod introspection;

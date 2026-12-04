@@ -20,10 +20,11 @@ use serde_json::{json, Value};
 use crate::cancel;
 use crate::client::{self, Connection, PoolKind};
 use crate::error::{describe_pg_error, pg_sqlstate, PluginError};
+use crate::explain;
 use crate::extract;
 use crate::models::{inner_params, ConnectionParams};
 use crate::retry;
-use crate::rpc::{error_response, not_implemented, ok_response};
+use crate::rpc::{error_response, ok_response};
 use crate::session;
 use crate::settings;
 use crate::sqlkind::{self, TransactionEffect};
@@ -396,7 +397,118 @@ pub async fn cancel(id: Value, params: &Value) -> Value {
     }
 }
 
-/// Phase 6.
-pub async fn explain_query(id: Value, _params: &Value) -> Value {
-    not_implemented(id, "explain_query")
+/// The statement to run for a plan. `EXPLAIN ANALYZE` executes the statement,
+/// so anything but a plain `SELECT` runs inside a transaction that is rolled back.
+fn explain_sql(query: &str, analyze: bool) -> String {
+    let body = query.trim().trim_end_matches(';').trim_end();
+    if analyze {
+        format!("EXPLAIN ANALYZE {body}")
+    } else {
+        format!("EXPLAIN {body}")
+    }
+}
+
+fn is_plain_select(query: &str) -> bool {
+    match sqlkind::leading_keywords(query, 1)
+        .first()
+        .map(String::as_str)
+    {
+        Some("SELECT") => true,
+        Some("WITH") => sqlkind::with_main_keyword(query).as_deref() == Some("SELECT"),
+        _ => false,
+    }
+}
+
+async fn explain_lines(
+    client: &Object,
+    query: &str,
+    analyze: bool,
+) -> Result<Vec<String>, QueryError> {
+    let sql = explain_sql(query, analyze);
+    let wrap = analyze && !is_plain_select(query);
+    if wrap {
+        client.batch_execute("BEGIN").await?;
+    }
+    let outcome = client.query(sql.as_str(), &[]).await;
+    if wrap {
+        // Always undo, success or not: a failed statement leaves the transaction aborted.
+        if client.batch_execute("ROLLBACK").await.is_err() {
+            return Err(QueryError {
+                message: "could not roll back after EXPLAIN ANALYZE".into(),
+                sqlstate: None,
+            });
+        }
+    }
+    Ok(outcome?
+        .iter()
+        .filter_map(|r| r.try_get::<_, String>(0).ok())
+        .collect())
+}
+
+/// `explain_query`: run `EXPLAIN` (or `EXPLAIN ANALYZE` with `analyze: true`)
+/// and return the parsed plan tree.
+pub async fn explain_query(id: Value, params: &Value) -> Value {
+    let conn = ConnectionParams::from_value(inner_params(params));
+    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+    if query.trim().is_empty() {
+        return error_response(id, -32602, "query is required");
+    }
+    let analyze = params
+        .get("analyze")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let schema = params
+        .get("schema")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+
+    let entry = match client::get_pool(&conn, PoolKind::Query) {
+        Ok(e) => e,
+        Err(e) => return error_response(id, e.code, &e.message),
+    };
+    let connection = match Connection::resolve(&conn, &settings::get()) {
+        Ok(c) => c,
+        Err(e) => return error_response(id, e.code, &e.message),
+    };
+    let client = match entry.pool.get().await {
+        Ok(c) => c,
+        Err(e) => {
+            let e = client::pool_error(e);
+            return error_response(id, e.code, &e.message);
+        }
+    };
+    let guard = cancel::CancelGuard::register(&id, &client, connection);
+
+    let mut dirty = false;
+    if let Some(s) = schema {
+        let sql = format!("SET search_path TO {}", quote_identifier(s, '"'));
+        if let Err(e) = client.batch_execute(&sql).await {
+            return error_response(id, -32603, &QueryError::from(e).message);
+        }
+        dirty = true;
+    }
+
+    let started = Instant::now();
+    let outcome = explain_lines(&client, query, analyze).await;
+    drop(guard);
+    if dirty && client.batch_execute("RESET ALL").await.is_err() {
+        drop(Object::take(client));
+    }
+
+    match outcome {
+        Err(e) => error_response(id, -32603, &e.message),
+        Ok(lines) => match explain::parse_plan(&lines) {
+            Ok(mut plan) => {
+                if plan.execution_time_ms.is_none() && analyze {
+                    plan.execution_time_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                ok_response(id, plan.to_value(query, &lines.join("\n")))
+            }
+            Err(e) => error_response(
+                id,
+                -32603,
+                &format!("Could not read the plan for `{}`: {e}", query.trim()),
+            ),
+        },
+    }
 }

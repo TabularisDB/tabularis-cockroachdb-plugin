@@ -2619,3 +2619,51 @@ fn a_view_query_resolves_unqualified_names_in_the_schema_it_is_created_in() {
     );
     p.query("DROP SCHEMA live_vs CASCADE");
 }
+
+#[test]
+fn explain_parses_a_join_into_a_tree() {
+    let sql = format!(
+        "SELECT * FROM {SCHEMA}.users u JOIN {SCHEMA}.child c ON c.id = u.id WHERE u.id > 0"
+    );
+    let Some(plan) = call("explain_query", json!({"query": sql})) else {
+        return;
+    };
+    assert_eq!(plan["has_analyze_data"], false);
+    fn relations(n: &Value, out: &mut Vec<String>) {
+        if let Some(r) = n["relation"].as_str() {
+            out.push(r.to_string());
+        }
+        for c in n["children"].as_array().unwrap() {
+            relations(c, out);
+        }
+    }
+    let mut rels = Vec::new();
+    relations(&plan["root"], &mut rels);
+    assert!(rels.contains(&"users".to_string()), "{plan}");
+    assert!(rels.contains(&"child".to_string()), "{plan}");
+}
+
+#[test]
+fn explain_analyze_has_timings_and_rolls_back_writes() {
+    let Some(plan) = call(
+        "explain_query",
+        json!({"query": format!("SELECT * FROM {SCHEMA}.users"), "analyze": true}),
+    ) else {
+        return;
+    };
+    assert_eq!(plan["has_analyze_data"], true, "{plan}");
+    assert!(plan["execution_time_ms"].is_number(), "{plan}");
+
+    let ins = format!("INSERT INTO {SCHEMA}.pair VALUES (-999, -999)");
+    call(
+        "explain_query",
+        json!({"query": ins.clone(), "analyze": true}),
+    )
+    .unwrap();
+    let rows = call(
+        "execute_query",
+        json!({"query": format!("SELECT * FROM {SCHEMA}.pair WHERE a = -999")}),
+    )
+    .unwrap();
+    assert_eq!(rows["rows"].as_array().unwrap().len(), 0, "insert leaked");
+}
