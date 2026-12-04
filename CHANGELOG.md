@@ -9,6 +9,20 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-04
+
+The first stable release. Everything the manifest advertises is implemented and
+tested against CockroachDB v24.3 and the latest release: connection and TLS,
+schema browsing, query execution with cancellation and retries, row editing with
+BLOBs, schema management, materialized views, `EXPLAIN`, functions and
+procedures, and the schema snapshot.
+
+Known gaps, listed in the README: sequences, triggers and database-level
+multi-region metadata are not available (the host has no call for the first and
+last). A CockroachDB Cloud cluster with `options=--cluster=...` and a connection
+through an SSH tunnel have not been tested; the secure-mode script covers
+certificate and password authentication on a local TLS cluster.
+
 ### Fixed
 
 - The manifest description no longer promises sequences, which the plugin does

@@ -2,7 +2,7 @@
 
 ## Status
 
-Alpha (`0.1.0-alpha.5`). Connection and TLS, schema browsing, result decoding,
+Stable (`1.0.0`). Connection and TLS, schema browsing, result decoding,
 query execution (batches, sessions, cancellation, retries), row editing with
 BLOBs, schema management (create/alter table and column, indexes, foreign
 keys, views), materialized views (listing, columns, definition, refresh),
@@ -10,8 +10,7 @@ routines (list, parameters, definition, call SQL, create template, drop), the
 schema snapshot and `explain_query` (text-tree parser) are implemented and
 tested. Not implemented: sequences and multi-region database metadata (the host
 has no call for them) and triggers. The `.tabularium` manifest declares the
-finished driver's capabilities, so a feature it advertises can show an error
-until it lands.
+driver's capabilities and advertises only what is implemented.
 Tracked in issue #16. What to build, and in which order, is specified in
 `docs/architecture/` (start at `docs/architecture/README.md`).
 

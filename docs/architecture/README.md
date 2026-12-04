@@ -42,9 +42,9 @@ connect and run simple queries. A PostgreSQL driver still gets a lot wrong:
 
 ## Implementation phases
 
-Each phase ends with a release on the `alpha` channel. A capability flag in
-`.tabularium` already declares the target behavior, so a flag whose handlers
-are not done yet shows errors in the UI. That is expected during the alpha.
+Each phase ended with a release on the `alpha` channel, and `1.0.0` is the
+first stable release. A capability flag in `.tabularium` is `true` only when
+all its handlers are implemented (see [08](./08-capabilities.md)).
 
 | Phase | Scope | Documents | Status |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ are not done yet shows errors in the UI. That is expected during the alpha.
 | 5. DDL | Create/alter table, column, index, FK, comments, drops | 04 | Done |
 | 6. Plans | `explain_query` with the text-tree parser | 06 | Done |
 | 7. Extras | Materialized views, routines and routine management, schema snapshot. Sequences and multi-region database metadata have no host call yet | 02, 04 | Done |
-| 8. Release | Live tests on the CI matrix, screenshots, `1.0.0` | 09 | In progress (`0.1.0-alpha.5`) |
+| 8. Release | Live tests on the CI matrix, screenshots, `1.0.0` | 09 | Done (`1.0.0`); more screenshots and the Cloud and SSH tunnel checks to follow |
 
 Phase 5 covers the schema changes the host's dialogs request; `04-ddl.md` lists
 what is not generated.
