@@ -9,6 +9,13 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-04
+
+A documentation and CI release: there is no change to the plugin binary's
+behavior. It publishes three new registry screenshots (the registry reads the
+manifest from a release) and repairs the version-suggestion comment on pull
+requests.
+
 ### Fixed
 
 - The "Version suggestion" workflow works again (#44). GitHub blocks
