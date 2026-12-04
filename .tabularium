@@ -4,6 +4,28 @@
   "name": "CockroachDB",
   "version": "0.1.0-alpha.5",
   "description": "CockroachDB driver for Tabularis: browse databases, schemas, tables, views, materialized views, and routines; run queries with EXPLAIN plans and automatic transaction-retry handling; edit rows and generate CockroachDB-native DDL.",
+  "screenshots": [
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/01-database-picker.png",
+      "caption": "CockroachDB in the Tabularis database picker",
+      "alt": "CockroachDB listed and installed in the Tabularis database picker"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/02-connection-form.png",
+      "caption": "CockroachDB connection form",
+      "alt": "Connection form with host, port 26257, user root and a successful connection test"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/03-schema-browser.png",
+      "caption": "Browse tables, columns and keys",
+      "alt": "Explorer showing the tables of a CockroachDB schema with their columns, keys and indexes"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TabularisDB/tabularis-cockroachdb-plugin/main/assets/04-query-results.png",
+      "caption": "Paginated query results",
+      "alt": "A CockroachDB query result grid with automatic pagination and export options"
+    }
+  ],
   "category": "database",
   "tags": ["driver", "cockroachdb", "cockroach", "crdb", "sql", "distributed-sql", "postgres-wire", "relational", "database-driver"],
   "license": "Apache-2.0",
