@@ -143,5 +143,10 @@ data on screen:
 | `06-er-diagram.png` | The ER diagram of `shop` (needs `get_schema_snapshot`) |
 | `07-routines.png` | The Run dialog of `shop.add_tax`, or the routine list with overloads |
 
+`01` to `04` are taken and listed in `.tabularium`. `05` to `07` (Visual
+Explain, the ER diagram, the routines) are still to add, on the `shop` data.
+They were taken on `0.1.0-alpha.5`, so the connection form shows that version
+and the old manifest description; retake `02` when the shot list is redone.
+
 Each entry in `.tabularium` needs `url` (the `raw.githubusercontent.com` path
 on `main`), `caption` and `alt`.

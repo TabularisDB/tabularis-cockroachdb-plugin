@@ -25,6 +25,9 @@ release workflow publishes that section as the GitHub release notes.
 
 ### Added
 
+- Registry screenshots in `assets/` and the `screenshots` list of the manifest:
+  the database picker, the connection form, the schema browser and paginated
+  query results.
 - `scripts/demo-data.sql`: a demo schema (`shop`) for the registry screenshots,
   with foreign keys, an enum, views, routines and enough rows to paginate.
 - `scripts/secure-mode/run.sh`: starts a secure local node and runs 21
