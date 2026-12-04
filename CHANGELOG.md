@@ -9,6 +9,12 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- The manifest description no longer promises sequences, which the plugin does
+  not list (the host has no call for them); it names materialized views and
+  routines instead.
+
 ### Changed
 
 - Certificate failures now say what to do. An untrusted server certificate
@@ -19,6 +25,8 @@ release workflow publishes that section as the GitHub release notes.
 
 ### Added
 
+- `scripts/demo-data.sql`: a demo schema (`shop`) for the registry screenshots,
+  with foreign keys, an enum, views, routines and enough rows to paginate.
 - `scripts/secure-mode/run.sh`: starts a secure local node and runs 21
   connection scenarios and the main operations (including query cancellation)
   over TLS. Run on CockroachDB `latest` and `v24.3`; all pass.

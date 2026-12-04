@@ -123,3 +123,25 @@ the host:
 
 Take the registry screenshots during this pass and add them to `assets/` and
 to `screenshots` in `.tabularium`.
+
+### Registry screenshots
+
+Load the demo data first: `cockroach sql --insecure < scripts/demo-data.sql`
+creates the schema `shop` (4 tables with foreign keys, an enum, a view, a
+materialized view, 3 functions and a procedure, 2,000 customers and 6,000
+orders, with statistics). Connect to a local `--insecure` node, pick the `shop`
+schema, and take these in a dark theme at one window size, with no personal
+data on screen:
+
+| File | What it shows |
+| --- | --- |
+| `01-database-picker.png` | CockroachDB, with its icon, in the database picker |
+| `02-connection-form.png` | The connection form with port `26257`, user `root` and the SSL modes |
+| `03-schema-browser.png` | The explorer for `shop`: tables, a view, a materialized view and routines |
+| `04-query-results.png` | `SELECT * FROM shop.orders ORDER BY id` with pagination |
+| `05-visual-explain.png` | Visual Explain with Analyze on a join (graph view) |
+| `06-er-diagram.png` | The ER diagram of `shop` (needs `get_schema_snapshot`) |
+| `07-routines.png` | The Run dialog of `shop.add_tax`, or the routine list with overloads |
+
+Each entry in `.tabularium` needs `url` (the `raw.githubusercontent.com` path
+on `main`), `caption` and `alt`.

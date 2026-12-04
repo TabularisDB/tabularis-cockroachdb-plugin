@@ -3,7 +3,7 @@
   "id": "cockroachdb",
   "name": "CockroachDB",
   "version": "0.1.0-alpha.5",
-  "description": "CockroachDB driver for Tabularis: browse databases, schemas, tables, views, and sequences; run queries with EXPLAIN plans and automatic transaction-retry handling; edit rows and generate CockroachDB-native DDL.",
+  "description": "CockroachDB driver for Tabularis: browse databases, schemas, tables, views, materialized views, and routines; run queries with EXPLAIN plans and automatic transaction-retry handling; edit rows and generate CockroachDB-native DDL.",
   "category": "database",
   "tags": ["driver", "cockroachdb", "cockroach", "crdb", "sql", "distributed-sql", "postgres-wire", "relational", "database-driver"],
   "license": "Apache-2.0",
