@@ -9,6 +9,13 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
+Adds CockroachDB-specific autocomplete in the SQL editor. Tested against
+CockroachDB v24.3 and the latest release; a Tabularis that predates
+`capabilities.sql_syntax` ignores the new descriptor and keeps the PostgreSQL
+completions.
+
 ### Added
 
 - **CockroachDB autocomplete vocabulary** (#24): `capabilities.sql_syntax`
@@ -27,6 +34,14 @@ release workflow publishes that section as the GitHub release notes.
     and keeps the PostgreSQL completions.
   - `src/manifest_tests.rs` checks the host's entry limits on every
     `cargo test`.
+
+### Fixed
+
+- `just dev-install` no longer breaks the installed plugin on macOS: it
+  overwrote the plugin file in place, so macOS killed the process on its next
+  start (`Code Signature Invalid`, shown by the host as "Plugin process channel
+  closed"). The old file is removed first, and the new one is signed on macOS.
+  This affects development installs only, not the released binaries.
 
 ## [1.0.0] - 2026-12-04
 
