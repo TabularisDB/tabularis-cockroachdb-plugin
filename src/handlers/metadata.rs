@@ -1,8 +1,7 @@
 //! Schema metadata: databases, schemas, tables, columns, indexes, FKs,
 //! views, DDL. SQL and row shaping live in `crate::introspection`.
 //!
-//! Materialized views are implemented; routines, schema snapshot and the
-//! other phase-7 methods are still stubs.
+//! Materialized views, routines and the schema snapshot are implemented.
 //!
 //! Full reference: https://github.com/TabularisDB/tabularis/blob/main/plugins/PLUGIN_GUIDE.md#5-required-methods
 
@@ -15,7 +14,7 @@ use crate::client::{self, PoolKind};
 use crate::error::PluginError;
 use crate::introspection::{self as intro, ColumnRow, FkRow, IndexRow, RelKind, TableFilter};
 use crate::models::{inner_params, ConnectionParams};
-use crate::rpc::{ok_response, result_response};
+use crate::rpc::result_response;
 
 /// A checked-out metadata connection plus the resolved schema.
 struct Ctx {
@@ -452,20 +451,166 @@ pub async fn get_table_ddl(id: Value, params: &Value) -> Value {
     )
 }
 
-pub async fn get_routines(id: Value, _params: &Value) -> Value {
-    ok_response(id, json!([]))
+fn routine_name_param(params: &Value) -> Result<&str, PluginError> {
+    str_param(params, &["routine_name", "routineName", "name"])
 }
 
-pub async fn get_routine_parameters(id: Value, _params: &Value) -> Value {
-    ok_response(id, json!([]))
+/// The overload the host selected. An empty string is a routine with no
+/// arguments, so only a missing key means "any".
+fn identity_args_param(params: &Value) -> Option<&str> {
+    ["identity_args", "identityArgs"]
+        .iter()
+        .find_map(|k| params.get(*k).and_then(Value::as_str))
 }
 
-pub async fn get_routine_definition(id: Value, _params: &Value) -> Value {
-    ok_response(id, Value::String(String::new()))
+/// `(oid, kind)` of the requested routine.
+async fn find_routine(
+    c: &Ctx,
+    name: &str,
+    identity: Option<&str>,
+) -> Result<(i64, String), PluginError> {
+    let row = c
+        .client
+        .query_opt(intro::ROUTINE_OID_SQL, &[&c.schema, &name, &identity])
+        .await?;
+    match row {
+        Some(r) => Ok((r.get(0), r.get(1))),
+        None => Err(PluginError::invalid_params(format!(
+            "routine '{}' not found in schema '{}'",
+            name, c.schema
+        ))),
+    }
 }
 
-pub async fn get_schema_snapshot(id: Value, _params: &Value) -> Value {
-    // Used for the ER diagram. Return
-    // [{ name, columns: [...], foreign_keys: [...] }].
-    ok_response(id, json!([]))
+/// User-defined functions and procedures (v22.2+; procedures v23.2+).
+pub async fn get_routines(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let conn = ConnectionParams::from_value(inner_params(params));
+            let supported = client::get_pool(&conn, PoolKind::Metadata)?
+                .server_info()
+                .is_none_or(|i| i.version.supports_udf());
+            if !supported {
+                return Ok(json!([]));
+            }
+            let c = ctx(params).await?;
+            let rows = c.client.query(intro::ROUTINES_SQL, &[&c.schema]).await?;
+            Ok(Value::Array(
+                rows.iter()
+                    .map(|r| {
+                        let ret: Option<String> = r.get(3);
+                        intro::routine_json(
+                            &r.get::<_, String>(0),
+                            &r.get::<_, String>(1),
+                            &r.get::<_, String>(2),
+                            &c.schema,
+                            ret.as_deref(),
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+        .await,
+    )
+}
+
+pub async fn get_routine_parameters(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let name = routine_name_param(params)?;
+            let c = ctx(params).await?;
+            let (oid, _) = find_routine(&c, name, identity_args_param(params)).await?;
+            let specific = format!("{name}_{oid}");
+            let rows = c
+                .client
+                .query(intro::ROUTINE_PARAMS_SQL, &[&c.schema, &specific])
+                .await?;
+            Ok(Value::Array(
+                rows.iter()
+                    .map(|r| {
+                        let pname: Option<String> = r.get(0);
+                        let mode: Option<String> = r.get(2);
+                        intro::routine_param_json(
+                            pname.as_deref(),
+                            &r.get::<_, String>(1),
+                            mode.as_deref().unwrap_or("IN"),
+                            r.get(3),
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+        .await,
+    )
+}
+
+/// A function comes from `pg_get_functiondef(oid)`, which names exactly one
+/// overload. For a procedure it returns only the body on v24.3, so
+/// `SHOW CREATE PROCEDURE` supplies the full statement.
+pub async fn get_routine_definition(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let name = routine_name_param(params)?;
+            let identity = identity_args_param(params);
+            let c = ctx(params).await?;
+            let (oid, kind) = find_routine(&c, name, identity).await?;
+            if kind == "p" {
+                let sql = format!(
+                    "SELECT create_statement::STRING FROM [SHOW CREATE PROCEDURE {}]",
+                    intro::qualified(&c.schema, name)
+                );
+                let rows = c.client.query(&sql, &[]).await?;
+                let statements: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+                return Ok(Value::String(
+                    intro::pick_overload(&statements, identity).unwrap_or_default(),
+                ));
+            }
+            // The OID came from the catalog as an integer, so it is safe to inline;
+            // the server would otherwise infer an `oid` parameter that `i64` cannot bind.
+            let sql = format!("SELECT pg_get_functiondef({oid}::OID)::STRING");
+            let row = c.client.query_one(&sql, &[]).await?;
+            Ok(Value::String(row.get(0)))
+        }
+        .await,
+    )
+}
+
+/// Every table of the schema with its columns and foreign keys, for the ER
+/// diagram and the host's relationship detection.
+pub async fn get_schema_snapshot(id: Value, params: &Value) -> Value {
+    result_response(
+        id,
+        async {
+            let c = ctx(params).await?;
+            let tables = list_relations(&c, RelKind::Table).await?;
+            let columns = fetch_columns(&c, TableFilter::All, &[], "").await?;
+            let fks = fetch_fks(&c, TableFilter::All, &[], "").await?;
+            let mut by_table: BTreeMap<String, (Vec<Value>, Vec<Value>)> = tables
+                .into_iter()
+                .map(|(name, _, _)| (name, (Vec::new(), Vec::new())))
+                .collect();
+            for r in &columns {
+                if let Some(entry) = by_table.get_mut(&r.table) {
+                    entry.0.push(intro::column_json(r));
+                }
+            }
+            for r in &fks {
+                if let Some(entry) = by_table.get_mut(&r.table) {
+                    entry.1.push(intro::fk_json(r));
+                }
+            }
+            Ok(Value::Array(
+                by_table
+                    .into_iter()
+                    .map(|(name, (columns, foreign_keys))| {
+                        json!({ "name": name, "columns": columns, "foreign_keys": foreign_keys })
+                    })
+                    .collect(),
+            ))
+        }
+        .await,
+    )
 }

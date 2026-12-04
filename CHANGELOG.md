@@ -9,6 +9,20 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Routines**: `get_routines`, `get_routine_parameters` and
+  `get_routine_definition` for user-defined functions and procedures
+  (v22.2+). Overloads are told apart by `pg_proc` OID; `identity_args` is
+  returned as the server prints it and passed back by the host to pick one
+  overload. A function's definition comes from `pg_get_functiondef`, a
+  procedure's from `SHOW CREATE PROCEDURE` (`pg_get_functiondef` returns only
+  the body for procedures on v24.3). An unknown routine is an error, not an
+  empty definition.
+- **Schema snapshot**: `get_schema_snapshot` returns every table of the schema
+  with its columns and foreign keys, for the ER diagram and the host's
+  relationship detection.
+
 ## [0.1.0-alpha.4] - 2026-12-04
 
 Adds `EXPLAIN`: the Explain Plan button now opens Visual Explain for

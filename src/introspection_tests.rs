@@ -263,3 +263,106 @@ fn integer_bit_width_is_not_a_precision() {
     let j = column_json(&r);
     assert!(j["numeric_precision"].is_null() && j["numeric_scale"].is_null());
 }
+
+#[test]
+fn routine_kinds_and_json() {
+    assert_eq!(routine_type("p"), "PROCEDURE");
+    assert_eq!(routine_type("f"), "FUNCTION");
+    let v = routine_json("add", "f", "int8, int8", "s1", Some("int8"));
+    assert_eq!(v["name"], "add");
+    assert_eq!(v["routine_type"], "FUNCTION");
+    assert_eq!(v["identity_args"], "int8, int8");
+    assert_eq!(v["return_type"], "int8");
+    // A procedure and a void function have no return type to show.
+    assert!(routine_json("p", "p", "int8", "s1", Some("void"))["return_type"].is_null());
+    assert!(routine_json("p", "p", "", "s1", None)["return_type"].is_null());
+}
+
+#[test]
+fn routine_params_are_numbered_and_unnamed_ones_get_a_name() {
+    let v = routine_param_json(Some("x"), "bigint", "IN", 1);
+    assert_eq!(v["name"], "x");
+    assert_eq!(v["mode"], "IN");
+    assert_eq!(v["ordinal_position"], 1);
+    assert_eq!(routine_param_json(None, "bigint", "IN", 2)["name"], "arg2");
+    assert_eq!(routine_param_json(Some(""), "bigint", "", 3)["mode"], "IN");
+}
+
+#[test]
+fn routine_queries_filter_by_schema_and_kind() {
+    assert!(ROUTINES_SQL.contains("n.nspname = $1"));
+    assert!(ROUTINES_SQL.contains("p.prokind IN ('f', 'p')"));
+    assert!(ROUTINE_OID_SQL.contains("$3::STRING IS NULL"));
+}
+
+#[test]
+fn header_args_ignore_commas_inside_types_and_out_params() {
+    assert_eq!(
+        header_arg_count("CREATE FUNCTION s.f()\n RETURNS INT8"),
+        Some(0)
+    );
+    assert_eq!(
+        header_arg_count("CREATE FUNCTION s.f(x INT8, y INT8) RETURNS INT8"),
+        Some(2)
+    );
+    assert_eq!(
+        header_arg_count("CREATE FUNCTION s.f(x DECIMAL(10,2), y INT8) RETURNS INT8"),
+        Some(2)
+    );
+    assert_eq!(
+        header_arg_count("CREATE FUNCTION s.f(IN a INT8, OUT b INT8, INOUT c INT8)"),
+        Some(2)
+    );
+    assert_eq!(header_arg_count("no parenthesis"), None);
+}
+
+#[test]
+fn overload_is_picked_by_argument_count() {
+    let stmts = vec![
+        "CREATE PROCEDURE s.p(a INT8)\n AS $$ SELECT 1 $$".to_string(),
+        "CREATE PROCEDURE s.p(a INT8, b INT8)\n AS $$ SELECT 2 $$".to_string(),
+    ];
+    assert!(pick_overload(&stmts, Some("int8, int8"))
+        .unwrap()
+        .contains("SELECT 2"));
+    assert!(pick_overload(&stmts, Some("int8"))
+        .unwrap()
+        .contains("SELECT 1"));
+    // No hint, or a hint that matches nothing: the first one.
+    assert!(pick_overload(&stmts, None).unwrap().contains("SELECT 1"));
+    assert!(pick_overload(&stmts, Some("int8, int8, int8"))
+        .unwrap()
+        .contains("SELECT 1"));
+    assert_eq!(pick_overload(&[], Some("int8")), None);
+}
+
+#[test]
+fn a_routine_without_arguments_matches_an_empty_identity() {
+    let stmts = vec![
+        "CREATE PROCEDURE s.p(a INT8)".to_string(),
+        "CREATE PROCEDURE s.p()".to_string(),
+    ];
+    assert!(pick_overload(&stmts, Some("")).unwrap().ends_with("s.p()"));
+}
+
+#[test]
+fn overload_matching_accepts_both_identity_formats() {
+    let stmts = vec![
+        "CREATE PROCEDURE s.p(a INT8)".to_string(),
+        "CREATE PROCEDURE s.p(IN a INT8, OUT b INT8, c INT8)".to_string(),
+    ];
+    // Bare types, named, and with modes and an OUT argument.
+    for ia in [
+        "int8, int8",
+        "a int8, c int8",
+        "IN a int8, OUT b int8, IN c int8",
+    ] {
+        assert!(
+            pick_overload(&stmts, Some(ia)).unwrap().contains("OUT b"),
+            "{ia}"
+        );
+    }
+    assert!(pick_overload(&stmts, Some("numeric(10,2)"))
+        .unwrap()
+        .ends_with("(a INT8)"));
+}
