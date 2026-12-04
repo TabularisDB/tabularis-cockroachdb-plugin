@@ -2,7 +2,7 @@
 
 ## Status
 
-Stable (`1.0.0`). Connection and TLS, schema browsing, result decoding,
+Stable (`1.1.0`). Connection and TLS, schema browsing, result decoding,
 query execution (batches, sessions, cancellation, retries), row editing with
 BLOBs, schema management (create/alter table and column, indexes, foreign
 keys, views), materialized views (listing, columns, definition, refresh),
