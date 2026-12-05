@@ -9,6 +9,11 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
+Adds triggers: the explorer lists, shows, creates and drops them on CockroachDB
+v24.3 and later. Tested against v24.3 and the latest release.
+
 ### Added
 
 - **Triggers** (#41), CockroachDB v24.3+: `get_triggers`, `get_trigger_definition`,
