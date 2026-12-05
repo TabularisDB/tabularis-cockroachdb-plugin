@@ -90,6 +90,12 @@ async fn dispatch(method: &str, id: Value, params: Value) -> Value {
         "build_routine_call_sql" => handlers::metadata::build_routine_call_sql(id, &params).await,
         "routine_create_template" => handlers::metadata::routine_create_template(id, &params).await,
         "drop_routine" => handlers::metadata::drop_routine(id, &params).await,
+
+        // Triggers (v24.3+).
+        "get_triggers" => handlers::triggers::get_triggers(id, &params).await,
+        "get_trigger_definition" => handlers::triggers::get_trigger_definition(id, &params).await,
+        "create_trigger" => handlers::triggers::create_trigger(id, &params).await,
+        "drop_trigger" => handlers::triggers::drop_trigger(id, &params).await,
         "get_schema_snapshot" => handlers::metadata::get_schema_snapshot(id, &params).await,
         "get_all_columns_batch" => handlers::metadata::get_all_columns_batch(id, &params).await,
         "get_all_foreign_keys_batch" => {

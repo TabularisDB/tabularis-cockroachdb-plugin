@@ -35,6 +35,7 @@ mod sqlscan;
 #[cfg(test)]
 mod testenv;
 mod tls;
+mod triggers;
 mod utils;
 mod version;
 

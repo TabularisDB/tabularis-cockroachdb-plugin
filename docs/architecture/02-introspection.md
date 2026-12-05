@@ -289,6 +289,46 @@ ORDER BY r.routine_name
 - Built-in functions also show up in `pg_proc`. Filter by schema, never list
   `pg_catalog` routines.
 
+## Triggers
+
+Gated on v24.3 (`CrdbVersion::supports_triggers`); before that the list is empty and
+`create_trigger` returns an error that names the version.
+
+What is reliable, checked on v24.3 and the latest release (the catalogs are not):
+
+| Source | v24.3 | Latest |
+| --- | --- | --- |
+| `SHOW TRIGGERS FROM <table>` (`trigger_name`, `enabled`) | works | works |
+| `SHOW CREATE TRIGGER <name> ON <table>` | works | works |
+| `information_schema.triggers`, `pg_trigger` | empty | filled |
+| `pg_get_triggerdef(oid)` | does not exist | works |
+| `pg_class.relhastriggers` | always false | works |
+
+So `get_triggers` asks every table of the schema, in batches of 50 statements per
+round trip (`SHOW TRIGGERS` has no schema-wide form), then `SHOW CREATE TRIGGER`
+per trigger. `timing` and `event` are read from the `CREATE TRIGGER` text
+(`AFTER INSERT OR UPDATE`).
+
+Quirks the code handles (`src/triggers.rs`):
+
+- `SHOW TRIGGERS` prints a name that needs quoting in quoted form (`"My Trigger"`);
+  it is unquoted to the real name before it is used.
+- `SHOW CREATE TRIGGER` cannot find a trigger whose name needs quoting, under any
+  spelling. On the latest release `pg_get_triggerdef` (through `pg_trigger`) can;
+  on v24.3 nothing can, so the entry is listed with an empty definition and
+  `get_trigger_definition` returns an error that says why. `DROP TRIGGER` works for
+  such names.
+- v24.3 prints the database in the names (`ON db.public.t`, `EXECUTE FUNCTION
+  db.public.f()`); the host reads `schema.table`, so the connection's own database
+  is removed from those two places.
+- No `UPDATE OF <columns>` on either release, and no `FOR EACH STATEMENT` on v24.3.
+
+`create_trigger` runs one `CREATE [OR REPLACE] TRIGGER` statement and refuses
+anything else. For a PostgreSQL-dialect driver the host creates the trigger function
+itself with `execute_query`, then calls `create_trigger`; on an edit it drops the old
+trigger first and tries to restore it if the new one fails. `drop_trigger` is a plain
+`DROP TRIGGER <name> ON <table>`, never `CASCADE`.
+
 ## Enums and user-defined types
 
 ```sql

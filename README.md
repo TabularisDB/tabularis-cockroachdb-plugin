@@ -36,10 +36,11 @@ gets wrong. This plugin handles those differences natively.
 > auth), browsing the schema, running queries with cancellation and retries,
 > editing rows, managing tables, columns, indexes, foreign keys and views,
 > materialized views, `EXPLAIN` / `EXPLAIN ANALYZE` as visual plans, and
-> browsing, running, creating and dropping functions and procedures all work.
-> Sequences, triggers and database-level multi-region metadata are not
-> available; see [Known limitations](#known-limitations). The `.tabularium`
-> manifest advertises only what is implemented.
+> browsing, running, creating and dropping functions and procedures, and
+> listing, showing, creating and dropping triggers (v24.3+) all work.
+> Sequences and database-level multi-region metadata are not available; see
+> [Known limitations](#known-limitations). The `.tabularium` manifest
+> advertises only what is implemented.
 > Implementation follows [`docs/architecture`](./docs/architecture/README.md).
 >
 > **Requires Tabularis v0.29.0 or later** (column comments and connection
@@ -101,6 +102,10 @@ Available in this release:
   generated SQL before it runs. Types, defaults and view queries are checked so
   they cannot end the statement or start a comment, names are always quoted, and
   drops never cascade.
+- **Triggers** (CockroachDB v24.3+): the explorer lists the triggers of a schema
+  with their table, timing and events, shows a trigger's `CREATE TRIGGER` text,
+  creates one and drops one. Server versions before v24.3 have no triggers, so
+  the list is empty there. `DROP` never cascades.
 - **Autocomplete vocabulary**: on top of the PostgreSQL completions, the editor
   suggests CockroachDB keywords (`AS OF SYSTEM TIME`, `REGIONAL BY ROW`,
   `STORING`, `UPSERT`, `RETURNING NOTHING`, `SHOW JOBS`, `SPLIT AT`, `BACKUP`
@@ -139,7 +144,14 @@ These gaps are known and tracked in
   other views depend on cannot be replaced, and an index that backs a referenced
   `UNIQUE` constraint is not dropped: the error says so, and the exact
   `... CASCADE` statement is given for the SQL editor.
-- **Not yet listed in the sidebar**: sequences, triggers and database-level
+- **Triggers follow what CockroachDB supports.** There are no column lists
+  (`UPDATE OF col`) on either supported release, and statement-level triggers
+  (`FOR EACH STATEMENT`) exist only on newer releases than v24.3. CockroachDB
+  cannot look up a trigger whose name needs quoting (mixed case or spaces) with
+  `SHOW CREATE TRIGGER`: such a trigger is listed under its real name and can be
+  dropped, its definition is shown on the latest release, and on v24.3 the
+  entry has no definition.
+- **Not yet listed in the sidebar**: sequences and database-level
   multi-region metadata (the host has no call for them). Routines (functions
   and procedures, v22.2+ and v23.2+) are listed with their parameters and
   definition, and can be run, created from a template, edited and dropped.
