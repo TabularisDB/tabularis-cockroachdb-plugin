@@ -59,7 +59,7 @@
     "materialized_views": true,
     "routines": true,
     "routine_management": true,
-    "triggers": false,
+    "triggers": true,
     "file_based": false,
     "folder_based": false,
     "connection_string": true,

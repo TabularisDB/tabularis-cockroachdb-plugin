@@ -3118,3 +3118,278 @@ fn sql_syntax_functions_exist_on_the_server() {
         .collect();
     assert!(missing.is_empty(), "not found in pg_proc: {missing:?}");
 }
+
+// ---- triggers (issue #41) ---------------------------------------------------
+
+const TRG_SCHEMA: &str = "live_triggers";
+
+/// A schema of its own, so these tests neither disturb nor depend on the shared one.
+/// Tables and trigger functions are created once; each test makes its own triggers.
+fn trigger_seed() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let (host, port) = live_node().expect("live node");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (client, conn) = tokio_postgres::Config::new()
+                .host(&host)
+                .port(port)
+                .user("root")
+                .dbname("defaultdb")
+                .connect(tokio_postgres::NoTls)
+                .await
+                .unwrap();
+            tokio::spawn(conn);
+            let s = TRG_SCHEMA;
+            let mut stmts = vec![
+                format!("DROP SCHEMA IF EXISTS {s} CASCADE"),
+                format!("CREATE SCHEMA {s}"),
+                format!("CREATE TABLE {s}.audit (n INT, msg STRING)"),
+                format!("CREATE TABLE {s}.quiet (id INT PRIMARY KEY)"),
+                format!("CREATE TABLE {s}.t_list (id INT PRIMARY KEY, v INT)"),
+                format!("CREATE TABLE {s}.t_make (id INT PRIMARY KEY, v INT)"),
+                format!("CREATE TABLE {s}.t_quote (id INT PRIMARY KEY, v INT)"),
+                format!("CREATE TABLE {s}.t_drop (id INT PRIMARY KEY, v INT)"),
+                format!(
+                    "CREATE FUNCTION {s}.audit_fn() RETURNS TRIGGER LANGUAGE PLpgSQL AS $$ \
+                     BEGIN INSERT INTO {s}.audit VALUES (1, TG_OP); RETURN NEW; END $$"
+                ),
+            ];
+            // More tables than one `SHOW TRIGGERS` batch holds (50), a trigger on the last.
+            for i in 1..=55 {
+                stmts.push(format!("CREATE TABLE {s}.b{i:02} (id INT PRIMARY KEY)"));
+            }
+            for stmt in stmts {
+                exec_retry(&client, &stmt).await;
+            }
+        });
+    });
+}
+
+/// A trigger RPC in the trigger schema; the raw response, errors included.
+fn trg_raw(method: &str, extra: Value) -> Option<Value> {
+    let mut p = conn("disable")?;
+    p["params"]["database"] = json!("defaultdb");
+    p["schema"] = json!(TRG_SCHEMA);
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    trigger_seed();
+    Some(rpc(method, p))
+}
+
+fn trg_ok(method: &str, extra: Value) -> Option<Value> {
+    let r = trg_raw(method, extra)?;
+    assert!(r.get("error").is_none(), "{method}: {r}");
+    Some(r["result"].clone())
+}
+
+/// One statement in the trigger schema, which must succeed.
+fn trg_sql(sql: &str) -> Value {
+    trg_ok("execute_query", json!({"query": sql})).expect("live node")
+}
+
+fn trigger_entries() -> Vec<Value> {
+    trg_ok("get_triggers", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn find_trigger(name: &str) -> Option<Value> {
+    trigger_entries().into_iter().find(|t| t["name"] == name)
+}
+
+fn create_audit_trigger(name: &str, table: &str, events: &str) {
+    let sql = format!(
+        "CREATE TRIGGER \"{name}\" AFTER {events} ON {TRG_SCHEMA}.\"{table}\" \
+         FOR EACH ROW EXECUTE FUNCTION {TRG_SCHEMA}.audit_fn();"
+    );
+    trg_ok("create_trigger", json!({"triggerSql": sql})).expect("live node");
+}
+
+fn server_is_v24() -> bool {
+    let r = trg_raw("test_connection", json!({})).expect("live node");
+    r["result"]["version"]
+        .as_str()
+        .unwrap_or("")
+        .contains(" v24.")
+}
+
+#[test]
+fn triggers_are_listed_with_timing_event_and_a_definition_the_host_can_read() {
+    if live_node().is_none() {
+        return;
+    }
+    create_audit_trigger("trg_list", "t_list", "INSERT OR UPDATE");
+    let t = find_trigger("trg_list").expect("listed");
+    assert_eq!(t["table_name"], "t_list");
+    assert_eq!(t["schema"], TRG_SCHEMA);
+    assert_eq!(t["timing"], "AFTER");
+    assert_eq!(t["event"], "INSERT OR UPDATE");
+    assert_eq!(t["enabled"], true);
+    // The host reads `schema.table`: no database part, on either release.
+    let def = t["definition"].as_str().unwrap();
+    assert!(
+        def.starts_with("CREATE TRIGGER trg_list AFTER INSERT OR UPDATE ON"),
+        "{def}"
+    );
+    assert!(def.contains(&format!("ON {TRG_SCHEMA}.t_list ")), "{def}");
+    assert!(
+        def.contains(&format!("EXECUTE FUNCTION {TRG_SCHEMA}.audit_fn()")),
+        "{def}"
+    );
+    assert!(
+        !def.contains("defaultdb."),
+        "database prefix left in: {def}"
+    );
+    // A table with no trigger contributes nothing.
+    assert!(trigger_entries().iter().all(|t| t["table_name"] != "quiet"));
+    // `get_trigger_definition` returns the same text.
+    let d = trg_ok(
+        "get_trigger_definition",
+        json!({"trigger_name": "trg_list", "table_name": "t_list"}),
+    )
+    .unwrap();
+    assert_eq!(d.as_str().unwrap(), def);
+}
+
+#[test]
+fn a_trigger_on_a_table_past_the_first_batch_is_found() {
+    if live_node().is_none() {
+        return;
+    }
+    create_audit_trigger("trg_late", "b55", "DELETE");
+    create_audit_trigger("trg_early", "b01", "INSERT");
+    let late = find_trigger("trg_late").expect("trigger on the 55th table");
+    assert_eq!(
+        (late["table_name"].as_str(), late["event"].as_str()),
+        (Some("b55"), Some("DELETE"))
+    );
+    assert!(find_trigger("trg_early").is_some());
+}
+
+#[test]
+fn created_triggers_fire_and_unknown_ones_are_errors() {
+    if live_node().is_none() {
+        return;
+    }
+    // What the host does: the function first (execute_query), then one CREATE TRIGGER.
+    trg_sql(&format!(
+        "CREATE OR REPLACE FUNCTION {TRG_SCHEMA}.\"made_fn\"() RETURNS TRIGGER AS $$ \
+         BEGIN INSERT INTO {TRG_SCHEMA}.audit VALUES (7, TG_OP); RETURN NEW; END; $$ LANGUAGE plpgsql;"
+    ));
+    let sql = format!(
+        "CREATE TRIGGER \"trg_made\" AFTER INSERT ON {TRG_SCHEMA}.\"t_make\" \
+         FOR EACH ROW EXECUTE FUNCTION {TRG_SCHEMA}.\"made_fn\"();"
+    );
+    assert!(trg_ok("create_trigger", json!({"trigger_sql": sql}))
+        .unwrap()
+        .is_null());
+    trg_sql(&format!("INSERT INTO {TRG_SCHEMA}.t_make VALUES (1, 1)"));
+    let r = trg_sql(&format!(
+        "SELECT count(*) FROM {TRG_SCHEMA}.audit WHERE n = 7"
+    ));
+    assert_eq!(r["rows"][0][0], 1, "the trigger did not fire: {r}");
+
+    // A name that already exists is the server's error, with its SQLSTATE.
+    let again = trg_raw("create_trigger", json!({"triggerSql": sql})).unwrap();
+    assert!(
+        again["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("42710"),
+        "{again}"
+    );
+    // `create_trigger` runs a trigger statement and nothing else.
+    for not_a_trigger in [
+        format!("DROP TABLE {TRG_SCHEMA}.t_make"),
+        format!("CREATE TABLE {TRG_SCHEMA}.sneaky (a INT)"),
+    ] {
+        let r = trg_raw("create_trigger", json!({"triggerSql": not_a_trigger})).unwrap();
+        assert!(r.get("error").is_some(), "{r}");
+    }
+    let tables = trg_ok("get_tables", json!({})).unwrap();
+    assert!(
+        names(&tables, "name").contains(&"t_make".to_string()),
+        "t_make was dropped"
+    );
+    assert!(!names(&tables, "name").contains(&"sneaky".to_string()));
+    // Unknown trigger.
+    let r = trg_raw(
+        "get_trigger_definition",
+        json!({"trigger_name": "nope", "table_name": "t_make"}),
+    )
+    .unwrap();
+    assert!(r.get("error").is_some(), "{r}");
+}
+
+#[test]
+fn drop_trigger_removes_only_that_trigger_and_missing_ones_are_errors() {
+    if live_node().is_none() {
+        return;
+    }
+    create_audit_trigger("trg_keep", "t_drop", "INSERT");
+    create_audit_trigger("trg_gone", "t_drop", "DELETE");
+    let r = trg_ok(
+        "drop_trigger",
+        json!({"trigger_name": "trg_gone", "table_name": "t_drop"}),
+    )
+    .unwrap();
+    assert!(r.is_null());
+    assert!(find_trigger("trg_gone").is_none());
+    assert!(
+        find_trigger("trg_keep").is_some(),
+        "the other trigger went too"
+    );
+    let again = trg_raw(
+        "drop_trigger",
+        json!({"triggerName": "trg_gone", "tableName": "t_drop"}),
+    )
+    .unwrap();
+    assert!(
+        again["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("42704"),
+        "{again}"
+    );
+}
+
+/// The host quotes the names it creates, so `Mixed Case` and spaces are normal.
+/// CockroachDB prints such a name quoted from `SHOW TRIGGERS` and cannot look it up
+/// with `SHOW CREATE TRIGGER`; the plugin has to list it under its real name and
+/// still drop it. The definition comes from `pg_get_triggerdef` where that exists.
+#[test]
+fn a_trigger_name_that_needs_quoting_is_listed_under_its_real_name_and_dropped() {
+    if live_node().is_none() {
+        return;
+    }
+    create_audit_trigger("Mixed Trg", "t_quote", "INSERT");
+    let t = find_trigger("Mixed Trg").expect("listed under the unquoted name");
+    assert_eq!(t["table_name"], "t_quote");
+    let def = t["definition"].as_str().unwrap();
+    if server_is_v24() {
+        // v24.3 has no way to show it; it is still listed so it can be dropped.
+        assert!(def.is_empty() || def.starts_with("CREATE TRIGGER"), "{def}");
+    } else {
+        assert!(
+            def.starts_with("CREATE TRIGGER \"Mixed Trg\" AFTER INSERT ON"),
+            "{def}"
+        );
+        assert_eq!(t["event"], "INSERT");
+        let d = trg_ok(
+            "get_trigger_definition",
+            json!({"trigger_name": "Mixed Trg", "table_name": "t_quote"}),
+        )
+        .unwrap();
+        assert_eq!(d.as_str().unwrap(), def);
+    }
+    trg_ok(
+        "drop_trigger",
+        json!({"trigger_name": "Mixed Trg", "table_name": "t_quote"}),
+    )
+    .unwrap();
+    assert!(find_trigger("Mixed Trg").is_none());
+}

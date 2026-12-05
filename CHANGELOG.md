@@ -9,6 +9,24 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Triggers** (#41), CockroachDB v24.3+: `get_triggers`, `get_trigger_definition`,
+  `create_trigger` and `drop_trigger`, and `triggers` is now `true` in the manifest.
+  - The list asks `SHOW TRIGGERS FROM <table>` for every table of the schema, in
+    batches, and `SHOW CREATE TRIGGER` for each trigger. The catalogs are not used:
+    `information_schema.triggers` and `pg_trigger` are empty on v24.3 and
+    `pg_get_triggerdef` does not exist there.
+  - A trigger whose name needs quoting (mixed case, spaces) is printed quoted by
+    `SHOW TRIGGERS` and cannot be found by `SHOW CREATE TRIGGER`. It is listed under
+    its real name and can be dropped; its definition comes from `pg_get_triggerdef`
+    on the latest release, and is empty on v24.3.
+  - v24.3 prints `ON db.public.t`; the database is removed so the host's
+    editor reads `schema.table`.
+  - `create_trigger` runs one `CREATE [OR REPLACE] TRIGGER` statement and refuses
+    anything else; `drop_trigger` never cascades. Before v24.3 the list is empty and
+    `create_trigger` names the version.
+
 ## [1.1.1] - 2026-12-04
 
 A documentation and CI release: there is no change to the plugin binary's

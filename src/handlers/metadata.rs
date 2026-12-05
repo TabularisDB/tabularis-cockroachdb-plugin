@@ -17,13 +17,13 @@ use crate::models::{inner_params, ConnectionParams};
 use crate::rpc::result_response;
 
 /// A checked-out metadata connection plus the resolved schema.
-struct Ctx {
-    client: Object,
-    database: String,
-    schema: String,
+pub(super) struct Ctx {
+    pub(super) client: Object,
+    pub(super) database: String,
+    pub(super) schema: String,
 }
 
-async fn ctx(params: &Value) -> Result<Ctx, PluginError> {
+pub(super) async fn ctx(params: &Value) -> Result<Ctx, PluginError> {
     let conn = ConnectionParams::from_value(inner_params(params));
     let entry = client::get_pool(&conn, PoolKind::Metadata)?;
     let client = entry.pool.get().await.map_err(client::pool_error)?;
@@ -45,7 +45,7 @@ async fn ctx(params: &Value) -> Result<Ctx, PluginError> {
     })
 }
 
-fn str_param<'a>(params: &'a Value, keys: &[&str]) -> Result<&'a str, PluginError> {
+pub(super) fn str_param<'a>(params: &'a Value, keys: &[&str]) -> Result<&'a str, PluginError> {
     keys.iter()
         .find_map(|k| params.get(*k).and_then(Value::as_str))
         .filter(|s| !s.is_empty())
@@ -81,7 +81,7 @@ fn tables_param(params: &Value) -> Option<Vec<String>> {
 /// Names of tables or views in the schema, with the row estimate and
 /// locality from `SHOW TABLES`. Falls back to `information_schema` when
 /// `SHOW TABLES` is unavailable to the role.
-async fn list_relations(
+pub(super) async fn list_relations(
     c: &Ctx,
     kind: RelKind,
 ) -> Result<Vec<(String, Option<i64>, Option<String>)>, PluginError> {

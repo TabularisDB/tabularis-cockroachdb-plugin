@@ -13,7 +13,7 @@ honest. Every flag set to `true` has all of them implemented.
 | `materialized_views` | `true` | `get_materialized_views`, `get_materialized_view_columns`, `get_materialized_view_definition`, `refresh_materialized_view` | 7 |
 | `routines` | `true` | `get_routines`, `get_routine_parameters`, `get_routine_definition` (v22.2+) | 7 |
 | `routine_management` | `true` | `build_routine_call_sql`, `routine_create_template`, `drop_routine` | 7 |
-| `triggers` | `false` | Triggers exist from v24.3. Flip after `get_triggers`, `get_trigger_definition`, `create_trigger`, `drop_trigger` are done and version-gated. | later |
+| `triggers` | `true` | `get_triggers`, `get_trigger_definition`, `create_trigger`, `drop_trigger`, all gated on v24.3. See [Triggers](./02-introspection.md#triggers). | 7 |
 | `connection_string` | `true` | URI parsing, see [01](./01-connection.md) | 1 |
 | `connection_uri_schemes` | `cockroachdb`, `cockroach` | | 1 |
 | `identifier_quote` | `"` | | |
