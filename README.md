@@ -206,7 +206,7 @@ name. That matters for TLS:
 | SSL mode | Through a tunnel |
 | --- | --- |
 | `verify-ca` | Works. Checks the certificate chain against your CA, skips the host name. Use this when the node certificate does not list `127.0.0.1` or `localhost`. |
-| `verify-full` | Works only if the node certificate lists the name the plugin connects to (`127.0.0.1` or `localhost`). Otherwise the error is "The server certificate does not cover this host name"; switch to `verify-ca`. |
+| `verify-full` | Works if the node certificate lists the name the plugin connects to (`127.0.0.1` or `localhost`); checked through a real tunnel with both. Otherwise the error is "The server certificate does not cover this host name"; switch to `verify-ca`. |
 | `require`, `prefer` | Work, without verifying the certificate. |
 | `disable` | Plain TCP; the SSH tunnel is the only encryption. |
 
