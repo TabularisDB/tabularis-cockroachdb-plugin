@@ -157,9 +157,14 @@ These gaps are known and tracked in
   definition, and can be run, created from a template, edited and dropped.
   A run's arguments are untyped literals, so an overloaded routine can be
   ambiguous; add a cast in the editor.
+- **SSH tunnels** are set up by Tabularis; the plugin only receives
+  `127.0.0.1:<port>`. Checked against a real `ssh -L` tunnel to a secure
+  node: connect, query, `EXPLAIN ANALYZE`, `cancel` of `pg_sleep(60)` and
+  reconnecting through a new tunnel port (and after the tunnel came back on the
+  same port) all work. The Tabularis SSH tab itself was not exercised. See
+  [SSH tunnels](#ssh-tunnels) for the SSL mode to use.
 - **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
-  cluster, a connection through an SSH tunnel set up by the host, query
-  cancellation behind a load balancer (the pgwire cancel
+  cluster and query cancellation behind a load balancer (the pgwire cancel
   request may reach another node).
 - **Pagination of an unusual `LIMIT` form** (`LIMIT ALL`, `FETCH FIRST`) wraps
   the statement in a subquery. CockroachDB orders such a subquery in practice,
@@ -191,6 +196,22 @@ CockroachDB Cloud (serverless/Basic) clusters.
 `cockroachdb://` and `cockroach://` select this driver automatically. A
 `postgresql://` string is handled by this driver once CockroachDB is picked as
 the connection type.
+
+### SSH tunnels
+
+Tabularis opens the tunnel and passes the plugin a local endpoint, so the
+plugin connects to `127.0.0.1` (or `localhost`), not to the cluster's own
+name. That matters for TLS:
+
+| SSL mode | Through a tunnel |
+| --- | --- |
+| `verify-ca` | Works. Checks the certificate chain against your CA, skips the host name. Use this when the node certificate does not list `127.0.0.1` or `localhost`. |
+| `verify-full` | Works if the node certificate lists the name the plugin connects to (`127.0.0.1` or `localhost`); checked through a real tunnel with both. Otherwise the error is "The server certificate does not cover this host name"; switch to `verify-ca`. |
+| `require`, `prefer` | Work, without verifying the certificate. |
+| `disable` | Plain TCP; the SSH tunnel is the only encryption. |
+
+Each tunnel session uses a new local port and the connection pool is keyed by
+host and port, so a pool from an earlier tunnel is never reused.
 
 ### Plugin settings
 

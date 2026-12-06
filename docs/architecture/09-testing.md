@@ -113,7 +113,8 @@ the host:
 
 - A CockroachDB Cloud Basic cluster with `options=--cluster=...` in the URI
   and password auth.
-- A connection through an SSH tunnel set up by the host.
+- A connection through the Tabularis SSH tab (the plugin side was checked with
+  a real `ssh -L` tunnel and a local forwarder; see the README).
 
 ## Manual checks in Tabularis
 

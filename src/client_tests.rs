@@ -74,6 +74,17 @@ fn pool_key_covers_tls_options_and_kind() {
     assert_eq!(k(&base), k(&base.clone()));
 }
 
+/// An SSH tunnel set up by the host listens on a new local port each session;
+/// a pool made for an earlier tunnel must not be reused for the next one.
+#[test]
+fn pool_key_changes_with_the_tunnel_port() {
+    let a = conn(json!({"host": "127.0.0.1", "port": 55001}));
+    let b = conn(json!({"host": "127.0.0.1", "port": 55002}));
+    let k = |c: &Connection| c.pool_key(PoolKind::Query, 10);
+    assert_ne!(k(&a), k(&b));
+    assert_eq!(k(&a), k(&conn(json!({"host": "127.0.0.1", "port": 55001}))));
+}
+
 #[test]
 fn pg_config_carries_routing_and_app_name() {
     let c = conn(json!({"host": "h", "extra": {"cluster": "c1"}}));
