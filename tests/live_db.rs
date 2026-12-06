@@ -3650,3 +3650,108 @@ fn user_transaction_gets_the_40001_and_is_not_retried() {
     assert_eq!(rb["result"]["in_transaction"], false, "{rb}");
     p.query(&format!("DROP TABLE {table}"));
 }
+
+// ---- Connection through a local forward (stand-in for an SSH tunnel) ------
+//
+// The host sets up an SSH tunnel and gives the plugin `127.0.0.1:<port>`; the
+// plugin never sees the tunnel. A TCP forwarder is the same thing to it.
+
+/// Forward `127.0.0.1:<returned port>` to the live node until `stop` is set.
+fn start_forwarder(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::Ordering;
+    let (host, port) = live_node().expect("live node");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let local = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((client, _)) => {
+                    client.set_nonblocking(false).unwrap();
+                    let Ok(server) = TcpStream::connect((host.as_str(), port)) else {
+                        continue;
+                    };
+                    for (mut from, mut to) in [
+                        (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                        (server, client),
+                    ] {
+                        std::thread::spawn(move || {
+                            let _ = std::io::copy(&mut from, &mut to);
+                            let _ = to.shutdown(std::net::Shutdown::Both);
+                        });
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    });
+    local
+}
+
+fn tunnel_params(p: &Plugin, port: u16) -> Value {
+    let mut c = p.conn();
+    c["params"]["host"] = json!("127.0.0.1");
+    c["params"]["port"] = json!(port);
+    c
+}
+
+#[test]
+fn queries_and_cancel_work_through_a_forwarded_port() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    let Some(mut p) = Plugin::start() else { return };
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = start_forwarder(stop.clone());
+    let params = tunnel_params(&p, port);
+
+    let r = p.call(
+        "execute_query",
+        json!({"params": params["params"], "query": "SELECT 1"}),
+    );
+    assert_eq!(r["result"]["rows"], json!([[1]]), "{r}");
+
+    // `cancel` opens a second connection to the same local endpoint.
+    let slow = p.send(
+        "execute_query",
+        json!({"params": params["params"], "query": "SELECT pg_sleep(60)"}),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    writeln!(
+        p.stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": slow}})
+    )
+    .unwrap();
+    let r = p.recv(10).expect("cancelled query must answer");
+    assert_eq!(r["id"], slow, "{r}");
+    assert!(r.to_string().contains("57014"), "{r}");
+    stop.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn a_new_tunnel_port_gets_its_own_pool() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    let Some(mut p) = Plugin::start() else { return };
+    let stop_a = Arc::new(AtomicBool::new(false));
+    let port_a = start_forwarder(stop_a.clone());
+    let a = tunnel_params(&p, port_a);
+    let r = p.call(
+        "execute_query",
+        json!({"params": a["params"], "query": "SELECT 1"}),
+    );
+    assert_eq!(r["result"]["rows"], json!([[1]]), "{r}");
+
+    // The first tunnel goes away; the next session gets another port.
+    stop_a.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(100));
+    let stop_b = Arc::new(AtomicBool::new(false));
+    let port_b = start_forwarder(stop_b.clone());
+    assert_ne!(port_a, port_b);
+    let b = tunnel_params(&p, port_b);
+    let r = p.call(
+        "execute_query",
+        json!({"params": b["params"], "query": "SELECT 2"}),
+    );
+    assert_eq!(r["result"]["rows"], json!([[2]]), "{r}");
+    stop_b.store(true, Ordering::SeqCst);
+}
