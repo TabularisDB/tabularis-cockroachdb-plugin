@@ -61,9 +61,14 @@ Cover at least:
 - `JSONB`, `DECIMAL`, `BYTES`, `UUID`, `INET`, `INTERVAL`, `STRING[]` round
   trips.
 - A view and a materialized view: listing, definition, refresh.
-- A forced `40001`: two sessions update the same row in explicit
-  transactions. An implicit-transaction statement retries and succeeds; a
-  user transaction gets the error.
+- A forced `40001`. The server retries a plain implicit-transaction conflict
+  itself, so the client never sees it. The error only surfaces once part of
+  the result has been flushed (over 512 KiB), so the tests stream ~3 MB from a
+  slow `SELECT ... FOR UPDATE` and abort it with a `PRIORITY HIGH` write,
+  counting runs through `SHOW CLUSTER STATEMENTS`. The implicit statement is
+  retried once and succeeds; with `retryMaxAttempts` set to N it runs N + 1
+  times and then returns the error (0: one run); a user transaction gets the
+  error without a retry.
 - `cancel` on `SELECT pg_sleep(30)` returns a cancelled error within a
   second.
 - `EXPLAIN` and `EXPLAIN ANALYZE` on a join parse into a tree with
