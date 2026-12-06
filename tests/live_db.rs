@@ -3393,3 +3393,260 @@ fn a_trigger_name_that_needs_quoting_is_listed_under_its_real_name_and_dropped()
     .unwrap();
     assert!(find_trigger("Mixed Trg").is_none());
 }
+
+// ---- Real 40001 on an implicit statement --------------------------------
+//
+// CockroachDB retries an implicit transaction itself, unless part of the
+// result was already flushed to the client (`sql.defaults.results_buffer.size`,
+// 512 KiB). So the statement below streams ~3 MB, slowly, with row locks held;
+// a high-priority writer then aborts it, and the server answers `40001`
+// ("error encountered after some results were delivered").
+
+const CONTENDED_ROWS: u32 = 1500;
+const ROW_SLEEP_MS: u64 = 4;
+
+/// Reads every row of `table` `FOR UPDATE`, ~2 KB a row and `ROW_SLEEP_MS` a row.
+fn slow_streaming_read(table: &str) -> String {
+    format!(
+        "SELECT id, repeat('x', 2000) AS pad, pg_sleep(0.00{ROW_SLEEP_MS}) FROM {table} FOR UPDATE"
+    )
+}
+
+fn make_contended_table(table: &str) {
+    let (host, port) = live_node().expect("live node");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (client, conn) = tokio_postgres::Config::new()
+            .host(&host)
+            .port(port)
+            .user("root")
+            .dbname("defaultdb")
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        client
+            .batch_execute(&format!(
+                "DROP TABLE IF EXISTS {table};
+                 CREATE TABLE {table} (id INT PRIMARY KEY, v INT);
+                 INSERT INTO {table} SELECT g, 0 FROM generate_series(1, {CONTENDED_ROWS}) g;"
+            ))
+            .await
+            .unwrap();
+    });
+}
+
+/// After `delay`, abort whatever holds locks on row 1 with a high-priority write.
+fn abort_lock_holder_after(table: &str, delay: Duration) -> std::thread::JoinHandle<()> {
+    let (host, port) = live_node().expect("live node");
+    let table = table.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (client, conn) = tokio_postgres::Config::new()
+                .host(&host)
+                .port(port)
+                .user("root")
+                .dbname("defaultdb")
+                .connect(tokio_postgres::NoTls)
+                .await
+                .unwrap();
+            tokio::spawn(conn);
+            client
+                .batch_execute(&format!(
+                    "BEGIN PRIORITY HIGH; UPDATE {table} SET v = 1 WHERE id = 1; COMMIT;"
+                ))
+                .await
+                .unwrap();
+        });
+    })
+}
+
+/// Watches the cluster for runs of the slow read on `table`. Every new run
+/// (a new query id) is counted; once it has been running for 2 s, so more than
+/// the results buffer is flushed, the first `aborts` runs are aborted with a
+/// high-priority write. Returns the number of runs seen after `stop` is set.
+fn watch_and_abort(
+    table: &str,
+    aborts: usize,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<usize> {
+    use std::sync::atomic::Ordering;
+    let (host, port) = live_node().expect("live node");
+    let table = table.to_string();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (client, conn) = tokio_postgres::Config::new()
+                .host(&host)
+                .port(port)
+                .user("root")
+                .dbname("defaultdb")
+                .connect(tokio_postgres::NoTls)
+                .await
+                .unwrap();
+            tokio::spawn(conn);
+            let mut seen: Vec<String> = Vec::new();
+            let mut aborted = 0;
+            let mut pending: Option<std::time::Instant> = None;
+            while !stop.load(Ordering::SeqCst) {
+                let rows = client
+                    .query(
+                        "SELECT query_id, query FROM [SHOW CLUSTER STATEMENTS]",
+                        &[],
+                    )
+                    .await
+                    .unwrap();
+                let current = rows.iter().find_map(|r| {
+                    let q: String = r.get(1);
+                    (q.contains(&format!("FROM {table} FOR UPDATE"))
+                        && !q.contains("CLUSTER STATEMENTS"))
+                    .then(|| r.get::<_, String>(0))
+                });
+                if let Some(id) = current {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                        pending = Some(std::time::Instant::now());
+                    }
+                }
+                if pending.is_some_and(|t| t.elapsed() >= Duration::from_secs(2))
+                    && aborted < aborts
+                {
+                    client
+                        .batch_execute(&format!(
+                            "BEGIN PRIORITY HIGH; UPDATE {table} SET v = v + 1 WHERE id = 1; COMMIT;"
+                        ))
+                        .await
+                        .unwrap();
+                    aborted += 1;
+                    pending = None;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            seen.len()
+        })
+    })
+}
+
+#[test]
+fn implicit_statement_is_retried_after_a_real_40001() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_retry_implicit";
+    make_contended_table(table);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = watch_and_abort(table, 1, stop.clone());
+    let id = p.send(
+        "execute_query",
+        json!({"query": slow_streaming_read(table)}),
+    );
+    let r = p.recv(120).expect("no response");
+    stop.store(true, Ordering::SeqCst);
+    let runs = watcher.join().unwrap();
+
+    assert_eq!(r["id"], id, "{r}");
+    assert!(
+        r.get("error").is_none() && r["result"]["error"].is_null(),
+        "the retry should have succeeded: {r}"
+    );
+    assert_eq!(
+        r["result"]["rows"].as_array().map_or(0, Vec::len),
+        CONTENDED_ROWS as usize
+    );
+    // The server aborted the first run; the plugin ran the statement again.
+    assert_eq!(runs, 2, "expected one aborted run and one retry");
+    // The writer committed, and the retried read did not undo it.
+    let v = p.query(&format!("SELECT v FROM {table} WHERE id = 1"));
+    assert_eq!(v["result"]["rows"], json!([[1]]), "{v}");
+    p.query(&format!("DROP TABLE {table}"));
+}
+
+#[test]
+fn retries_stop_at_retry_max_attempts_and_the_40001_surfaces() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    // Every run is aborted, so the plugin must give up after 2 retries.
+    let Some(mut p) = Plugin::start_with(json!({"retryMaxAttempts": 2})) else {
+        return;
+    };
+    let table = "live_retry_capped";
+    make_contended_table(table);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = watch_and_abort(table, usize::MAX, stop.clone());
+    p.send(
+        "execute_query",
+        json!({"query": slow_streaming_read(table)}),
+    );
+    let r = p.recv(180).expect("no response");
+    stop.store(true, Ordering::SeqCst);
+    let runs = watcher.join().unwrap();
+
+    assert!(r.to_string().contains("40001"), "expected 40001: {r}");
+    assert_eq!(runs, 3, "1 first run + retryMaxAttempts retries");
+    p.query(&format!("DROP TABLE {table}"));
+}
+
+#[test]
+fn retry_max_attempts_zero_surfaces_the_40001() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    let Some(mut p) = Plugin::start_with(json!({"retryMaxAttempts": 0})) else {
+        return;
+    };
+    let table = "live_retry_off";
+    make_contended_table(table);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = watch_and_abort(table, usize::MAX, stop.clone());
+    p.send(
+        "execute_query",
+        json!({"query": slow_streaming_read(table)}),
+    );
+    let r = p.recv(120).expect("no response");
+    // Give a (wrongly) retried run time to show up before counting.
+    std::thread::sleep(Duration::from_secs(1));
+    stop.store(true, Ordering::SeqCst);
+    let runs = watcher.join().unwrap();
+
+    assert!(r.to_string().contains("40001"), "expected 40001: {r}");
+    assert_eq!(runs, 1, "no retry with retryMaxAttempts 0");
+    p.query(&format!("DROP TABLE {table}"));
+}
+
+#[test]
+fn user_transaction_gets_the_40001_and_is_not_retried() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_retry_user_txn";
+    make_contended_table(table);
+    let q = |p: &mut Plugin, sql: &str| {
+        p.call(
+            "execute_query",
+            json!({"query": sql, "session_id": "tab-40001"}),
+        )
+    };
+    assert_eq!(q(&mut p, "BEGIN")["result"]["in_transaction"], true);
+    // Read a row inside the user transaction, then let another session change
+    // it: updating it now cannot be refreshed past the other write.
+    q(&mut p, &format!("SELECT v FROM {table} WHERE id = 1"));
+    abort_lock_holder_after(table, Duration::ZERO)
+        .join()
+        .unwrap();
+
+    // Outside a transaction this statement would be retried; inside it the
+    // error must come back as is.
+    let r = q(
+        &mut p,
+        &format!("UPDATE {table} SET v = v + 1 WHERE id = 1"),
+    );
+    assert!(
+        r["result"]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("40001")),
+        "the error must surface: {r}"
+    );
+    assert_eq!(r["result"]["in_transaction"], true, "{r}");
+    let rb = q(&mut p, "ROLLBACK");
+    assert_eq!(rb["result"]["in_transaction"], false, "{rb}");
+    p.query(&format!("DROP TABLE {table}"));
+}

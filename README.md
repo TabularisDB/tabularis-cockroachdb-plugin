@@ -160,9 +160,7 @@ These gaps are known and tracked in
 - **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
   cluster, a connection through an SSH tunnel set up by the host, query
   cancellation behind a load balancer (the pgwire cancel
-  request may reach another node), and a real `40001` retry of an implicit
-  statement, which could not be provoked on the tested releases. The retry
-  rules themselves have unit tests.
+  request may reach another node).
 - **Pagination of an unusual `LIMIT` form** (`LIMIT ALL`, `FETCH FIRST`) wraps
   the statement in a subquery. CockroachDB orders such a subquery in practice,
   but SQL does not guarantee it.
