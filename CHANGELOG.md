@@ -9,6 +9,12 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+
+Fixes query cancellation on CockroachDB Cloud, found by checking the plugin
+against a real Cloud Basic cluster (#39). Tested against v24.3, the latest
+release and CockroachDB Cloud (v26.2).
+
 ### Fixed
 
 - **Cancel on CockroachDB Cloud** (#39): Cloud's proxy drops the pgwire cancel
