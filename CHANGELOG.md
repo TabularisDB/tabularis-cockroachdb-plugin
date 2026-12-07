@@ -9,6 +9,26 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cancel on CockroachDB Cloud** (#39): Cloud's proxy drops the pgwire cancel
+  request, so a cancelled statement ran to the end. If the statement is still
+  running 500 ms after the pgwire request, the plugin now runs `CANCEL QUERIES`
+  for its own session (found through `SHOW CLUSTER STATEMENTS`) on a side
+  connection. This also covers a load balancer that sends the request to
+  another node.
+
+- **Cloud routing error hint**: it now says to connect with the cluster's host
+  name first, and to add `options=--cluster%3D<routing-id>` only when
+  connecting by IP address or through an SSH tunnel (Cloud routes by the TLS
+  host name). Checked against the server's real message.
+
+### Added
+
+- `scripts/cloud-check/run.py`: checks against a real CockroachDB Cloud cluster
+  (connection, metadata, pagination, `EXPLAIN ANALYZE`, row edit, routine call,
+  repeated cancellation, routing errors).
+
 ## [1.2.0] - 2026-12-05
 
 Adds triggers: the explorer lists, shows, creates and drops them on CockroachDB

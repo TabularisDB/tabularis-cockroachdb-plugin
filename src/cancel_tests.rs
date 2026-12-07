@@ -62,3 +62,20 @@ fn numeric_and_string_ids_do_not_collide() {
     run(cancel(&json!(9003)));
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn fallback_sql_targets_one_session() {
+    let sql = cancel_session_sql("1865f1d1f9b8a5a80000000000000001").unwrap();
+    assert!(
+        sql.starts_with("CANCEL QUERIES IF EXISTS SELECT query_id FROM [SHOW CLUSTER STATEMENTS]")
+    );
+    assert!(sql.ends_with("WHERE session_id = '1865f1d1f9b8a5a80000000000000001'"));
+}
+
+#[test]
+fn fallback_sql_rejects_anything_but_a_hex_session_id() {
+    assert_eq!(cancel_session_sql(""), None);
+    assert_eq!(cancel_session_sql("abc' OR true --"), None);
+    assert_eq!(cancel_session_sql("zz"), None);
+    assert_eq!(cancel_session_sql(&"a".repeat(65)), None);
+}

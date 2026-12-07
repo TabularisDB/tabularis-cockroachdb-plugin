@@ -163,9 +163,13 @@ These gaps are known and tracked in
   reconnecting through a new tunnel port (and after the tunnel came back on the
   same port) all work. The Tabularis SSH tab itself was not exercised. See
   [SSH tunnels](#ssh-tunnels) for the SSL mode to use.
-- **Untested here**: `options=--cluster=...` against a real CockroachDB Cloud
-  cluster and query cancellation behind a load balancer (the pgwire cancel
-  request may reach another node).
+- **CockroachDB Cloud**: checked on a Basic cluster (v26.2) with
+  `verify-full`, the platform certificate store and password auth: metadata,
+  pagination, `EXPLAIN ANALYZE`, row edits, routines and `cancel` work. Cloud's
+  proxy drops pgwire cancel requests, so `cancel` falls back to `CANCEL QUERIES`
+  after 500 ms (`scripts/cloud-check/run.py` repeats these checks). Cloud
+  routes by the TLS host name, so `options=--cluster%3D<routing-id>` is only
+  needed when connecting by IP address or through an SSH tunnel.
 - **Pagination of an unusual `LIMIT` form** (`LIMIT ALL`, `FETCH FIRST`) wraps
   the statement in a subquery. CockroachDB orders such a subquery in practice,
   but SQL does not guarantee it.
