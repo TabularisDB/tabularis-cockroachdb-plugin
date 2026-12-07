@@ -99,20 +99,24 @@ leading comments.
 - Keep reading `stdin` while a request runs. A strictly sequential loop only
   sees the cancel after the long call has finished.
 - Mechanism: `tokio-postgres`'s `CancelToken::cancel_query`, which sends a
-  pgwire cancel request. CockroachDB supports it on the supported releases;
-  verify behind a load balancer on the CI matrix, because the cancel request
-  is a new TCP connection that may land on another node.
-- Fallback when the pgwire cancel does not reach the right node:
+  pgwire cancel request on a new TCP connection. A self-hosted node honours
+  it. CockroachDB Cloud's proxy drops it without an error (verified on a Basic
+  cluster, issue #39), and behind any load balancer it may land on another
+  node.
+- Fallback: the pgwire request reports nothing, so if the statement is still
+  running 500 ms later, a short-lived side connection with the same
+  parameters runs
 
   ```sql
-  CANCEL QUERY (
-    SELECT query_id FROM [SHOW CLUSTER STATEMENTS]
-    WHERE application_name = $1 AND query = $2
-  )
+  CANCEL QUERIES IF EXISTS SELECT query_id FROM [SHOW CLUSTER STATEMENTS]
+  WHERE session_id = '<session id>'
   ```
 
-  Tag each query connection with a unique `application_name` suffix so the
-  lookup cannot hit another client's query.
+  The pool's `post_create` hook reads `SHOW session_id` once per physical
+  connection, so the lookup can only hit this plugin's own session. The id is
+  checked to be hex before it goes into the SQL. A run that has already
+  finished skips the fallback, so it cannot reach the next borrower of the
+  connection.
 
 - A cancelled statement returns `57014`. Report "cancelled", not an error.
 

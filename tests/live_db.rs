@@ -3658,6 +3658,19 @@ fn user_transaction_gets_the_40001_and_is_not_retried() {
 
 /// Forward `127.0.0.1:<returned port>` to the live node until `stop` is set.
 fn start_forwarder(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    forward(stop, false)
+}
+
+/// Like [`start_forwarder`], but closes every pgwire cancel request without
+/// passing it on, as CockroachDB Cloud's proxy does (issue #39).
+fn start_cancel_dropping_forwarder(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    forward(stop, true)
+}
+
+/// pgwire `CancelRequest` code (`1234 << 16 | 5678`).
+const CANCEL_REQUEST_CODE: u32 = 80_877_102;
+
+fn forward(stop: std::sync::Arc<std::sync::atomic::AtomicBool>, drop_cancel: bool) -> u16 {
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::Ordering;
     let (host, port) = live_node().expect("live node");
@@ -3669,6 +3682,18 @@ fn start_forwarder(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
             match listener.accept() {
                 Ok((client, _)) => {
                     client.set_nonblocking(false).unwrap();
+                    if drop_cancel {
+                        let mut head = [0u8; 8];
+                        let _ = client.set_read_timeout(Some(Duration::from_secs(5)));
+                        let is_cancel = client.peek(&mut head).is_ok_and(|n| n == 8)
+                            && u32::from_be_bytes([head[4], head[5], head[6], head[7]])
+                                == CANCEL_REQUEST_CODE;
+                        let _ = client.set_read_timeout(None);
+                        if is_cancel {
+                            drop(client);
+                            continue;
+                        }
+                    }
                     let Ok(server) = TcpStream::connect((host.as_str(), port)) else {
                         continue;
                     };
@@ -3725,6 +3750,43 @@ fn queries_and_cancel_work_through_a_forwarded_port() {
     let r = p.recv(10).expect("cancelled query must answer");
     assert_eq!(r["id"], slow, "{r}");
     assert!(r.to_string().contains("57014"), "{r}");
+    stop.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn cancel_falls_back_to_cancel_queries_when_the_pgwire_request_is_dropped() {
+    use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+    let Some(mut p) = Plugin::start() else { return };
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = start_cancel_dropping_forwarder(stop.clone());
+    let params = tunnel_params(&p, port);
+
+    let slow = p.send(
+        "execute_query",
+        json!({"params": params["params"], "query": "SELECT pg_sleep(60)"}),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let started = std::time::Instant::now();
+    writeln!(
+        p.stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": slow}})
+    )
+    .unwrap();
+    let r = p.recv(15).expect("cancelled query must answer");
+    assert_eq!(r["id"], slow, "{r}");
+    assert!(r.to_string().contains("57014"), "{r}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the fallback must stop the statement, not let it finish"
+    );
+
+    // The connection goes back to the pool healthy.
+    let r = p.call(
+        "execute_query",
+        json!({"params": params["params"], "query": "SELECT 1"}),
+    );
+    assert_eq!(r["result"]["rows"], json!([[1]]), "{r}");
     stop.store(true, Ordering::SeqCst);
 }
 

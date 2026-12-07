@@ -43,7 +43,10 @@ CockroachDB first.
   - `sslrootcert`, `sslcert`, `sslkey`: file paths. They override the form's TLS paths.
   - `options`: passed verbatim as the startup `options` parameter. CockroachDB
     Cloud Basic/Serverless uses it for cluster routing:
-    `options=--cluster%3D<routing-id>`. URL-decode it once.
+    `options=--cluster%3D<routing-id>`. URL-decode it once. Cloud also routes
+    by the TLS host name (SNI), so the option matters only when connecting by
+    IP address or through an SSH tunnel; without either, the server answers
+    `codeParamsRoutingFailed: missing cluster identifier (SQLSTATE 08C00)`.
   - `application_name`: overrides the `applicationName` setting.
   - `user`, `password`: fallbacks when the userinfo part is empty.
 - Unknown parameters are ignored, not rejected.

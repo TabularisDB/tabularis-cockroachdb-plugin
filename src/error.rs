@@ -47,7 +47,7 @@ pub fn friendly_message(raw: &str) -> String {
     } else if lower.contains("codeparamsroutingfailed")
         || lower.contains("missing cluster identifier")
     {
-        Some("CockroachDB Cloud needs a cluster routing option. Add options=--cluster%3D<routing-id> to the connection string")
+        Some("CockroachDB Cloud could not tell which cluster to route to. Connect with the cluster's host name (it ends in cockroachlabs.cloud), or, when connecting by IP address or through an SSH tunnel, add options=--cluster%3D<routing-id> to the connection string")
     } else if lower.contains("password missing") {
         Some("The server asked for a password. Enter one, or use a client certificate (set ssl_cert and ssl_key)")
     } else if lower.contains("password authentication failed") {
@@ -125,6 +125,23 @@ mod tests {
                 .contains("insecure")
         );
         assert!(friendly_message("missing cluster identifier").contains("--cluster"));
+        // Verbatim from a CockroachDB Cloud Basic cluster reached by IP without
+        // `options` (issue #39).
+        let cloud = friendly_message(
+            "codeParamsRoutingFailed: missing cluster identifier (SQLSTATE 08C00)\n\
+             HINT: Ensure that your cluster identifier is uniquely specified using any of the\n\
+             following methods:",
+        );
+        assert!(
+            cloud.contains("options=--cluster%3D<routing-id>"),
+            "{cloud}"
+        );
+        assert!(cloud.contains("cockroachlabs.cloud"), "{cloud}");
+        assert!(cloud.contains("SSH tunnel"), "{cloud}");
+        assert!(
+            cloud.contains("SQLSTATE 08C00"),
+            "original text is kept: {cloud}"
+        );
         assert!(friendly_message("Connection refused (os error 61)").contains("26257"));
         assert!(
             friendly_message("password authentication failed for user root").contains("ssl_cert")

@@ -306,6 +306,12 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
                 if let Ok(mut g) = hook_info.lock() {
                     *g = Some(server);
                 }
+                // For the `CANCEL QUERIES` fallback; a failure only disables it.
+                if let Ok(row) = client.query_one("SHOW session_id", &[]).await {
+                    if let Ok(sid) = row.try_get::<_, String>(0) {
+                        crate::cancel::remember_session(client, sid);
+                    }
+                }
                 Ok(())
             })
         }))

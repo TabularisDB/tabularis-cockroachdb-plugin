@@ -67,7 +67,10 @@ pools created afterwards.
 
 - `default_port`: `26257`, `default_username`: `root`.
 - `connection_fields.database.placeholder`: `defaultdb`.
-- CockroachDB Cloud Basic needs the cluster routing option. Phase 1 supports
+- CockroachDB Cloud routes by the TLS host name (SNI), so a connection to the
+  cluster's `*.cockroachlabs.cloud` host needs nothing more. By IP address or
+  through an SSH tunnel there is no host name, and Cloud Basic needs the
+  cluster routing option (verified, issue #39). Phase 1 supports
   it through `options` in a pasted connection string. Phase 7 can add a
   "Cluster" input through a UI extension (`connection-modal.extra_fields`
   slot), sent as `params.extra.cluster`.

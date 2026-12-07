@@ -112,7 +112,12 @@ Still manual before the first stable release, because they need an account or
 the host:
 
 - A CockroachDB Cloud Basic cluster with `options=--cluster=...` in the URI
-  and password auth.
+  and password auth (issue #39). `scripts/cloud-check/run.py` runs the plugin
+  side: set `CRDB_CLOUD_URL` to the Cloud connection string and run it after
+  `cargo build`. It covers TLS with the platform verifier, metadata,
+  pagination, `EXPLAIN ANALYZE`, a row edit, a routine call, repeated
+  cancellation behind the load balancer, and the routing error without
+  `options` (printed verbatim for `src/error.rs`).
 - A connection through the Tabularis SSH tab (the plugin side was checked with
   a real `ssh -L` tunnel and a local forwarder; see the README).
 
