@@ -9,6 +9,16 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-07
+
+Security release: updates `serde_json` to 1.0.157.
+
+### Security
+
+- **`serde_json` 1.0.157** (#57, #58): fixes RUSTSEC-2026-0649 (`RawValue`
+  deserialized from a `Map` skipped JSON validation) and RUSTSEC-2026-0650
+  (parsing a `Value` from untrusted input could overflow the stack).
+
 ## [1.2.1] - 2026-12-07
 
 Fixes query cancellation on CockroachDB Cloud, found by checking the plugin
