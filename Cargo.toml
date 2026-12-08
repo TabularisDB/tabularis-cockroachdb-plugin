@@ -1,6 +1,6 @@
 [package]
 name = "cockroachdb-plugin"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 description = "CockroachDB driver plugin for Tabularis"
 license = "Apache-2.0"
