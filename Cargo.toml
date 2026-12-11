@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 base64 = "0.23.1"
 bytes = "1.12.1"
-deadpool-postgres = "0.14.2"
+deadpool-postgres = "0.15.0"
 infer = "0.22.0"
 percent-encoding = "2.3.2"
 rustls = "0.23.46"
