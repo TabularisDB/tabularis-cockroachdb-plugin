@@ -66,7 +66,12 @@ impl ColumnDef {
         let flag =
             |key: &str, default: bool| obj.get(key).and_then(Value::as_bool).unwrap_or(default);
         Ok(Self {
-            name: non_empty(obj.get("name")).ok_or_else(|| invalid("a column needs a name"))?,
+            name: obj
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .ok_or_else(|| invalid("a column needs a name"))?
+                .to_string(),
             data_type: non_empty(obj.get("data_type"))
                 .ok_or_else(|| invalid("a column needs a data_type"))?,
             is_nullable: flag("is_nullable", true),

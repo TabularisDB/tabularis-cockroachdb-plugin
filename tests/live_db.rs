@@ -2431,6 +2431,26 @@ fn a_new_primary_key_column_extends_the_key_or_replaces_the_hidden_rowid() {
 }
 
 #[test]
+fn generated_rename_keeps_spaces_in_quoted_names() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("DROP TABLE IF EXISTS public.\" live rename \"");
+    let r =
+        p.query("CREATE TABLE public.\" live rename \" (id INT PRIMARY KEY, \" padded \" STRING)");
+    assert!(r.get("error").is_none(), "{r}");
+    let ddl = p.call("get_alter_column_sql", json!({"schema":"public", "table":" live rename ", "old_column":{"name":" padded ","data_type":"STRING"}, "new_column":{"name":" renamed ","data_type":"STRING"}}));
+    assert_eq!(
+        ddl["result"],
+        json!([
+            "ALTER TABLE \"public\".\" live rename \" RENAME COLUMN \" padded \" TO \" renamed \""
+        ])
+    );
+    let r = p.query(ddl["result"][0].as_str().unwrap());
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.query("SELECT \" renamed \" FROM public.\" live rename \"");
+    assert_eq!(r["result"]["columns"], json!([" renamed "]), "{r}");
+}
+
+#[test]
 fn altering_a_column_renames_retypes_and_changes_constraints() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(
