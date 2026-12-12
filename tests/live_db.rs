@@ -807,6 +807,38 @@ fn a_failed_statement_leaves_the_transaction_aborted_until_rollback() {
 }
 
 #[test]
+fn ping_reports_a_busy_pool_without_waiting_for_the_editor() {
+    let Some(mut p) = Plugin::start_with(json!({"poolMaxSize":1})) else {
+        return;
+    };
+    let r = p.call(
+        "execute_query",
+        json!({"query":"BEGIN", "session_id":"ping-test"}),
+    );
+    assert_eq!(r["result"]["in_transaction"], true, "{r}");
+    let id = p.send("ping", json!({}));
+    let r = p
+        .recv(5)
+        .expect("ping must answer before releasing the session");
+    assert_eq!(r["id"], id);
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("pool is busy"),
+        "{r}"
+    );
+    let r = p.call(
+        "execute_query",
+        json!({"query":"SELECT 1", "session_id":"ping-test"}),
+    );
+    assert_eq!(r["result"]["in_transaction"], true, "{r}");
+    p.call("release_session", json!({"session_id":"ping-test"}));
+    let r = p.call("ping", json!({}));
+    assert!(r.get("error").is_none(), "{r}");
+}
+
+#[test]
 fn release_session_rolls_back_and_frees_the_connection() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("DROP TABLE IF EXISTS live_q4");
