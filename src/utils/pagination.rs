@@ -110,7 +110,12 @@ fn starts_with_parenthesized_select(tokens: &[Token]) -> bool {
 /// replaced by this page's clause.
 pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> Option<String> {
     let (code, mut cut) = code_tokens(query)?;
-    if starts_with_parenthesized_select(&code[..cut]) {
+    // The main SELECT may also be grouped after a WITH clause. Its bounds
+    // belong to the inner query, so apply the page outside the statement.
+    if starts_with_parenthesized_select(&code[..cut])
+        || (matches!(code.first().map(|t| &t.kind), Some(Kind::Word(w)) if w == "WITH")
+            && crate::sqlkind::with_parenthesized_main(query))
+    {
         return None;
     }
 
