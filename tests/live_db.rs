@@ -368,6 +368,26 @@ fn indexes_have_one_entry_per_key_column_in_the_host_shape() {
 }
 
 #[test]
+fn index_metadata_keeps_explicit_columns_that_look_like_shard_keys() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_shard_lookalike", "id INT PRIMARY KEY, email STRING, crdb_internal_email_shard_note STRING, INDEX manual_idx (crdb_internal_email_shard_note), INDEX hashed_idx (email) USING HASH");
+    let r = p.call(
+        "get_indexes",
+        json!({"table":"live_shard_lookalike", "schema":"public"}),
+    );
+    let rows = r["result"].as_array().expect("index entries");
+    for (index, column) in [
+        ("manual_idx", "crdb_internal_email_shard_note"),
+        ("hashed_idx", "email"),
+    ] {
+        let matches: Vec<_> = rows.iter().filter(|row| row["name"] == index).collect();
+        assert_eq!(matches.len(), 1, "{r}");
+        assert_eq!(matches[0]["column_name"], column, "{r}");
+        assert_eq!(matches[0]["seq_in_index"], 1, "{r}");
+    }
+}
+
+#[test]
 fn batch_methods_key_results_by_table() {
     let Some(cols) = call("get_all_columns_batch", json!({"tables": ["pair", "nopk"]})) else {
         return;

@@ -203,9 +203,17 @@ fn skips_implicit_storing_and_shard_columns() {
     implicit.implicit = true;
     let mut storing = idx("i", 3, "extra");
     storing.storing = true;
-    let shard = idx("i", 0, "crdb_internal_email_shard_16");
-    let out = index_entries(vec![idx("i", 1, "email"), implicit, storing, shard], None);
-    assert_eq!(cols(&out, "i"), ["email"]);
+    let mut shard = idx("i", 0, "crdb_internal_email_shard_16");
+    shard.implicit = true;
+    let explicit = idx("i", 4, "crdb_internal_manual_shard_note");
+    let out = index_entries(
+        vec![idx("i", 1, "email"), implicit, storing, shard, explicit],
+        None,
+    );
+    assert_eq!(
+        cols(&out, "i"),
+        ["email", "crdb_internal_manual_shard_note"]
+    );
     assert_eq!(out[0]["seq_in_index"], 1);
 }
 
