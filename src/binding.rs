@@ -199,7 +199,8 @@ pub fn bind_value(value: Value, idx: usize, opts: &BindOptions) -> Result<BoundV
                 let bytes = resolve_blob_file_ref(s, max).map_err(PluginError::invalid_params)?;
                 return Ok(plain(idx, Box::new(bytes), Type::BYTEA));
             }
-            if let Some(bytes) = decode_blob(s) {
+            if s.starts_with("BLOB:") {
+                let bytes = decode_blob(s).map_err(PluginError::invalid_params)?;
                 return Ok(plain(idx, Box::new(bytes), Type::BYTEA));
             }
         }
@@ -514,19 +515,8 @@ fn bind_array_literal(
 }
 
 fn blob_array_element(value: &str, max: u64) -> Result<Option<String>, PluginError> {
-    let bytes = if let Some(rest) = value.strip_prefix("BLOB:") {
-        let size = rest
-            .split(':')
-            .next()
-            .and_then(|s| s.parse::<usize>().ok())
-            .ok_or_else(|| err("invalid BLOB size in BYTES array"))?;
-        let data = decode_blob(value).ok_or_else(|| err("invalid BLOB in BYTES array"))?;
-        if data.len() != size {
-            return Err(err(
-                "incomplete BLOB in BYTES array; use the full value, not a preview",
-            ));
-        }
-        data
+    let bytes = if value.starts_with("BLOB:") {
+        decode_blob(value).map_err(PluginError::invalid_params)?
     } else if value.starts_with("BLOB_FILE_REF:") {
         resolve_blob_file_ref(value, max).map_err(PluginError::invalid_params)?
     } else {
