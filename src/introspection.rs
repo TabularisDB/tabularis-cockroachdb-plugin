@@ -547,25 +547,20 @@ fn is_expression_column(column: &str) -> bool {
     column.starts_with("crdb_internal_idx_expr")
 }
 
-/// Hidden shard column behind a hash-sharded index.
-fn is_shard_column(column: &str) -> bool {
-    column.starts_with("crdb_internal_") && column.contains("_shard_")
-}
-
 /// Shape `SHOW INDEXES` rows the way the host expects: **one entry per key
 /// column** (`name`, `column_name`, `seq_in_index`, `is_unique`, `is_primary`,
 /// `is_expression`); the host groups them by `name`. A response with a
 /// different shape fails to deserialize and blanks the whole table in the
 /// sidebar, so do not nest columns into arrays here.
 ///
-/// Skipped: implicit columns CockroachDB added to the key, hash-shard
-/// columns, and `STORING` (covering) columns, which are not key columns.
+/// Skip `STORING` (covering) columns and columns CockroachDB marked as
+/// implicit, including the generated key of a hash-sharded index.
 pub fn index_entries(mut rows: Vec<IndexRow>, pk_constraint: Option<&str>) -> Vec<Value> {
     rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.seq.cmp(&b.seq)));
     let mut position: std::collections::HashMap<String, i64> = Default::default();
     let mut out = Vec::new();
     for r in rows {
-        if r.implicit || r.storing || is_shard_column(&r.column) {
+        if r.implicit || r.storing {
             continue;
         }
         let is_expression = is_expression_column(&r.column);
