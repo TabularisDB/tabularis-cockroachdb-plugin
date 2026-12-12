@@ -24,6 +24,7 @@ use crate::utils::uri::{parse_connection_uri, DEFAULT_DATABASE, DEFAULT_PORT};
 use crate::version::{is_cockroachdb, parse_crdb_version, CrdbVersion};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const PING_POOL_WAIT: Duration = Duration::from_secs(1);
 
 /// Test-only runtime for driving async code from synchronous tests.
 #[cfg(test)]
@@ -372,10 +373,24 @@ pub async fn test_connection(
     result
 }
 
-/// `ping`: `SELECT 1` on a pooled connection.
+/// `ping`: `SELECT 1` on a pooled connection. A full query pool may contain
+/// transactions pinned indefinitely to editor tabs; do not wait for a tab.
 pub async fn ping(params: &ConnectionParams) -> Result<(), PluginError> {
+    use deadpool_postgres::{PoolError, TimeoutType};
+
     let entry = get_pool(params, PoolKind::Query)?;
-    let client = entry.pool.get().await.map_err(pool_error)?;
+    let mut timeouts = entry.pool.timeouts();
+    timeouts.wait = Some(PING_POOL_WAIT);
+    let client = entry
+        .pool
+        .timeout_get(&timeouts)
+        .await
+        .map_err(|e| match e {
+            PoolError::Timeout(TimeoutType::Wait) => PluginError::internal(
+                "Query connection pool is busy; no connection is available for ping",
+            ),
+            other => pool_error(other),
+        })?;
     client.simple_query("SELECT 1").await?;
     Ok(())
 }
