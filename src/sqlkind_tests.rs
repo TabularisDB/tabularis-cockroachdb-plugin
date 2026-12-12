@@ -313,6 +313,7 @@ fn with_main_keyword_gives_up_on_anything_it_cannot_parse() {
         "WITH a AS (SELECT 1",
         "WITH a AS SELECT 1",
         "WITH a AS (SELECT 1) ",
+        "WITH a AS (SELECT 1) (SELECT * FROM a",
         "WITH (SELECT 1) SELECT 1",
         "WITH a AS (SELECT 1),",
     ] {
@@ -359,6 +360,8 @@ fn a_read_only_cte_is_still_paginated() {
         "WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a, b ORDER BY 1",
         "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r",
         "WITH a AS (SELECT 1) VALUES (1)",
+        "WITH a AS (SELECT 1) (SELECT * FROM a)",
+        "WITH a AS (SELECT 1) ((SELECT * FROM a))",
         "/* c */ with a as (select 1) select * from a",
         // A data-modifying CTE always runs to completion; the LIMIT only trims the outer SELECT.
         "WITH ins AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM ins",

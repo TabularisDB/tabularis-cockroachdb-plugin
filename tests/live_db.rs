@@ -635,6 +635,8 @@ fn pagination_preserves_a_parenthesized_limit_and_offset() {
     for query in [
         "(SELECT generate_series(1,8) AS n ORDER BY n LIMIT 4 OFFSET 1)",
         "((SELECT generate_series(1,8) AS n ORDER BY n LIMIT 4 OFFSET 1))",
+        "WITH c AS (SELECT generate_series(1,8) AS n) (SELECT n FROM c ORDER BY n LIMIT 4 OFFSET 1)",
+        "WITH c AS (SELECT generate_series(1,8) AS n) ((SELECT n FROM c ORDER BY n LIMIT 4 OFFSET 1))",
     ] {
         for (page, rows, more) in [(1, json!([[2], [3]]), true), (2, json!([[4], [5]]), false)] {
             let r = p.call(

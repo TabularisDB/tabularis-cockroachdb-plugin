@@ -124,6 +124,14 @@ fn skip_group(toks: &[Tok], at: usize) -> Option<usize> {
 /// `None` when the clause cannot be parsed; callers must then treat the
 /// statement as possibly writing.
 pub fn with_main_keyword(query: &str) -> Option<String> {
+    with_main(query).map(|(word, _)| word)
+}
+
+pub fn with_parenthesized_main(query: &str) -> bool {
+    with_main(query).is_some_and(|(_, parenthesized)| parenthesized)
+}
+
+fn with_main(query: &str) -> Option<(String, bool)> {
     let toks = tokenize(query);
     let mut i = 0;
     if toks.get(i) != Some(&Tok::Word("WITH".into())) {
@@ -160,8 +168,16 @@ pub fn with_main_keyword(query: &str) -> Option<String> {
         }
         break;
     }
+    let start = i;
+    if toks.get(i) == Some(&Tok::Open) {
+        // Validate the outer group before looking through its leading parens.
+        skip_group(&toks, i)?;
+        while toks.get(i) == Some(&Tok::Open) {
+            i += 1;
+        }
+    }
     match toks.get(i) {
-        Some(Tok::Word(w)) => Some(w.clone()),
+        Some(Tok::Word(w)) => Some((w.clone(), i != start)),
         _ => None,
     }
 }
