@@ -9,6 +9,16 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-12
+
+### Fixed
+
+- Resolve procedure definitions and drop targets by exact overload (#69).
+- Preserve JSONB numeric precision in plugin responses (#70).
+- Keep all full-text query weight flags when decoding `TSQUERY` (#71).
+- Page parenthesized queries without adding a conflicting SQL `LIMIT` (#72).
+- Generate `NULL` placeholders for procedure `OUT` parameters (#73).
+
 ## [1.2.4] - 2026-12-12
 
 ### Fixed

@@ -363,49 +363,20 @@ pub fn routine_param_json(name: Option<&str>, data_type: &str, mode: &str, posit
     })
 }
 
-/// Split on commas outside parentheses, so `DECIMAL(10,2)` stays whole.
-fn split_top_level(text: &str) -> Vec<String> {
-    let mut depth = 0usize;
-    let mut parts = vec![String::new()];
-    for c in text.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(String::new());
-                continue;
-            }
-            _ => {}
-        }
-        if let Some(last) = parts.last_mut() {
-            last.push(c);
-        }
-    }
-    parts
-}
-
-/// Arguments the caller supplies: everything but `OUT` ones.
-fn input_arg_count(args: &str) -> usize {
-    split_top_level(args)
-        .iter()
-        .map(|a| a.trim())
-        .filter(|a| !a.is_empty() && !a.to_ascii_uppercase().starts_with("OUT "))
-        .count()
-}
-
-/// The argument list of a `CREATE FUNCTION|PROCEDURE name(args)` statement,
-/// without the outer parentheses. `DROP` accepts it verbatim (names, modes,
-/// `DECIMAL(10,2)`, qualified enum types), which plain type names do not.
+/// Argument list of a `CREATE FUNCTION|PROCEDURE name(args)` statement.
+/// Quoted names and default expressions may contain parentheses of their own.
 pub fn header_args(statement: &str) -> Option<&str> {
-    let start = statement.find('(')?;
-    let mut depth = 0usize;
-    for (i, c) in statement[start..].char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
+    use crate::sqlscan::{scan, Kind};
+    let mut tokens = scan(statement).tokens.into_iter();
+    let start = tokens.find(|t| t.kind == Kind::Open)?.end;
+    let mut depth = 1;
+    for token in tokens {
+        match token.kind {
+            Kind::Open => depth += 1,
+            Kind::Close => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(&statement[start + 1..start + i]);
+                    return Some(&statement[start..token.start]);
                 }
             }
             _ => {}
@@ -414,24 +385,36 @@ pub fn header_args(statement: &str) -> Option<&str> {
     None
 }
 
-/// Number of input arguments in the header of a routine statement.
-fn header_arg_count(statement: &str) -> Option<usize> {
-    header_args(statement).map(input_arg_count)
-}
-
-/// Several overloads come back from one `SHOW CREATE`: choose the statement whose
-/// argument count matches `identity_args` (the first one when none or several do).
-pub fn pick_overload(statements: &[String], identity_args: Option<&str>) -> Option<String> {
-    // v24.3 prints bare types (`int8, int8`); newer releases add names and modes
-    // (`x int8, OUT y int8`). Counting the input arguments works for both.
-    let wanted = identity_args.map(input_arg_count);
-    let matching = wanted.and_then(|w| {
-        statements
-            .iter()
-            .find(|s| header_arg_count(s) == Some(w))
-            .cloned()
-    });
-    matching.or_else(|| statements.first().cloned())
+/// Keep names, modes and exact types, but omit defaults, which are not part
+/// of a routine reference. CockroachDB can resolve the result with regprocedure.
+pub fn signature_args(header: &str) -> String {
+    use crate::sqlscan::{scan, Kind};
+    let (mut start, mut end, mut depth) = (0, None, 0usize);
+    let mut args = Vec::new();
+    for token in scan(header).tokens {
+        match token.kind {
+            Kind::Comma if depth == 0 => {
+                args.push(header[start..end.take().unwrap_or(token.start)].trim());
+                start = token.end;
+            }
+            Kind::Word(ref w) if depth == 0 && w == "DEFAULT" => {
+                end.get_or_insert(token.start);
+            }
+            Kind::Open => depth += 1,
+            Kind::Close => depth = depth.saturating_sub(1),
+            Kind::Other => match &header[token.start..token.end] {
+                "[" => depth += 1,
+                "]" => depth = depth.saturating_sub(1),
+                "=" if depth == 0 => {
+                    end.get_or_insert(token.start);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    args.push(header[start..end.unwrap_or(header.len())].trim());
+    args.join(", ")
 }
 
 /// `DROP FUNCTION|PROCEDURE schema.name(args)`. Never `CASCADE`: a routine other
@@ -478,14 +461,18 @@ pub fn call_arg_literal(arg: &CallArg) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// The statement the host puts in the editor to run a routine. `OUT` parameters
-/// are results, not inputs. A function is read with `SELECT * FROM` so a
-/// table-valued or multi-column result shows its columns; a procedure is `CALL`ed.
+/// A function omits OUT parameters, but CALL requires NULL placeholders for
+/// them in signature order. INOUT parameters still take the caller's value.
 pub fn call_routine_sql(prokind: &str, schema: &str, name: &str, args: &[CallArg]) -> String {
     let list = args
         .iter()
-        .filter(|a| !a.mode.eq_ignore_ascii_case("OUT"))
-        .map(call_arg_literal)
+        .filter_map(|a| {
+            if a.mode.eq_ignore_ascii_case("OUT") {
+                (prokind == "p").then(|| "NULL".into())
+            } else {
+                Some(call_arg_literal(a))
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let target = qualified(schema, name);

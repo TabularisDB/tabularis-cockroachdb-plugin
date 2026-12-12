@@ -83,10 +83,36 @@ fn has_top_level_limit_keyword(tokens: &[Token]) -> bool {
     })
 }
 
+/// Bounds in a leading parenthesized SELECT can also be bounds of the whole
+/// statement, except when that SELECT is an operand of a set operation.
+fn starts_with_parenthesized_select(tokens: &[Token]) -> bool {
+    if !tokens.first().is_some_and(|t| t.kind == Kind::Open) {
+        return false;
+    }
+    let mut depth = 1;
+    for (i, token) in tokens.iter().enumerate().skip(1) {
+        match token.kind {
+            Kind::Open => depth += 1,
+            Kind::Close => {
+                depth -= 1;
+                if depth == 0 {
+                    return !matches!(tokens.get(i + 1).map(|t| &t.kind),
+                        Some(Kind::Word(w)) if matches!(w.as_str(), "UNION" | "INTERSECT" | "EXCEPT"));
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Form 1: the statement with its own trailing `LIMIT n` / `OFFSET n`
 /// replaced by this page's clause.
 pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> Option<String> {
     let (code, mut cut) = code_tokens(query)?;
+    if starts_with_parenthesized_select(&code[..cut]) {
+        return None;
+    }
 
     // Trailing `LIMIT n` and `OFFSET n`, in either order, each at most once.
     let (mut user_limit, mut user_offset) = (None::<u32>, None::<u32>);

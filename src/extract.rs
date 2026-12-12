@@ -263,21 +263,17 @@ fn tsquery_node(buf: &mut &[u8], parent_level: u8) -> Result<String, String> {
             let (weight, prefix) = (buf[1], buf[2] == 1);
             *buf = &buf[3..];
             let mut s = format!("'{}'", take_cstr(buf)?.replace('\'', "''"));
-            let w = match weight {
-                1 => Some('D'),
-                2 => Some('C'),
-                4 => Some('B'),
-                8 => Some('A'),
-                _ => None,
-            };
-            if prefix || w.is_some() {
+            let weights = weight & 0x0f;
+            if prefix || weights != 0 {
                 s.push(':');
             }
             if prefix {
                 s.push('*');
             }
-            if let Some(w) = w {
-                s.push(w);
+            for (bit, label) in WEIGHTS.iter().enumerate().rev() {
+                if weights & (1 << bit) != 0 {
+                    s.push(*label);
+                }
             }
             Ok(s)
         }
