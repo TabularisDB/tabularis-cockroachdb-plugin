@@ -204,11 +204,21 @@ fn uuid_is_validated_and_sent_as_16_bytes() {
 }
 
 #[test]
-fn jsonb_binds_values_and_parses_json_strings() {
+fn jsonb_preserves_native_strings_and_requires_opt_in_for_text() {
     let obj = bind(json!({"a": 1}), "JSONB");
     assert_eq!(ty(&obj), Type::JSONB);
     assert_eq!(wire(&obj), b"\x01{\"a\":1}");
-    assert_eq!(wire(&bind(json!("{\"a\":1}"), "JSONB")), b"\x01{\"a\":1}");
+    for text in ["true", "42", "null", "[]", "{}"] {
+        let expected = [b"\x01".as_slice(), json!(text).to_string().as_bytes()].concat();
+        assert_eq!(wire(&bind(json!(text), "JSONB")), expected);
+    }
+    let explicit = BindOptions {
+        jsonb_text: true,
+        ..opts("JSONB")
+    };
+    let raw = bind_value(json!("{\"a\":1}"), 1, &explicit).unwrap();
+    assert_eq!(wire(&raw), b"\x01{\"a\":1}");
+    assert!(bind_value(json!("invalid"), 1, &explicit).is_err());
     assert_eq!(wire(&bind(json!("not json"), "JSONB")), b"\x01\"not json\"");
     assert_eq!(wire(&bind(json!([1, 2]), "JSONB")), b"\x01[1,2]");
     assert_eq!(wire(&bind(json!(5), "JSONB")), b"\x015");

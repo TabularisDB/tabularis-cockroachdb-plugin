@@ -46,6 +46,8 @@ pub struct BindOptions<'a> {
     /// the column is an enum or an array of that enum.
     pub enum_type: Option<&'a str>,
     pub allow_default: bool,
+    /// Treat a string supplied for a JSONB write as serialized JSON, not as a scalar.
+    pub jsonb_text: bool,
     /// Largest file accepted for a `BLOB_FILE_REF`; the host's `maxBlobSize`.
     /// `None` means the default (100 MiB).
     pub max_blob_size: Option<u64>,
@@ -453,7 +455,12 @@ fn bind_string(
             .map(|u| plain(idx, Box::new(RawUuid(u)), Type::UUID))
             .ok_or_else(|| err(format!("'{s}' is not a valid UUID"))),
         Some(Kind::Json) => {
-            let v = serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s));
+            let v = if opts.jsonb_text {
+                serde_json::from_str::<Value>(&s)
+                    .map_err(|e| err(format!("invalid JSON text: {e}")))?
+            } else {
+                Value::String(s)
+            };
             Ok(plain(idx, Box::new(v), Type::JSONB))
         }
         Some(Kind::Bytes) => {

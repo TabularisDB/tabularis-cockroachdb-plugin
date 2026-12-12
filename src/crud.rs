@@ -66,17 +66,32 @@ impl Statement {
 /// numbering always matches the parameter list.
 struct Binder<'a> {
     columns: &'a Columns,
-    max_blob_size: Option<u64>,
+    options: WriteOptions,
     next: usize,
     types: Vec<Type>,
     params: Vec<PgParam>,
 }
 
+#[derive(Default)]
+pub struct WriteOptions {
+    pub max_blob_size: Option<u64>,
+    pub jsonb_text: bool,
+}
+
+impl From<Option<u64>> for WriteOptions {
+    fn from(max_blob_size: Option<u64>) -> Self {
+        Self {
+            max_blob_size,
+            ..Self::default()
+        }
+    }
+}
+
 impl<'a> Binder<'a> {
-    fn new(columns: &'a Columns, max_blob_size: Option<u64>) -> Self {
+    fn new(columns: &'a Columns, options: impl Into<WriteOptions>) -> Self {
         Self {
             columns,
-            max_blob_size,
+            options: options.into(),
             next: 1,
             types: Vec::new(),
             params: Vec::new(),
@@ -95,7 +110,8 @@ impl<'a> Binder<'a> {
             column_type: info.map(|c| c.sql_type.as_str()),
             enum_type: info.and_then(|c| c.enum_type.as_deref()),
             allow_default,
-            max_blob_size: self.max_blob_size,
+            jsonb_text: allow_default && self.options.jsonb_text,
+            max_blob_size: self.options.max_blob_size,
         };
         let bound = bind_value(value, self.next, &options).map_err(|e| {
             PluginError::invalid_params(format!("column \"{column}\": {}", e.message))
@@ -168,14 +184,13 @@ pub fn build_insert(
     table: &str,
     data: &Map<String, Value>,
     columns: &Columns,
-    max_blob_size: Option<u64>,
+    options: impl Into<WriteOptions>,
 ) -> Result<Statement, PluginError> {
     let target = qualified(schema, table);
+    let mut binder = Binder::new(columns, options);
     if data.is_empty() {
-        return Ok(Binder::new(columns, max_blob_size)
-            .finish(format!("INSERT INTO {target} DEFAULT VALUES")));
+        return Ok(binder.finish(format!("INSERT INTO {target} DEFAULT VALUES")));
     }
-    let mut binder = Binder::new(columns, max_blob_size);
     let mut names = Vec::with_capacity(data.len());
     let mut values = Vec::with_capacity(data.len());
     for (column, value) in data {
@@ -199,10 +214,10 @@ pub fn build_update(
     col_name: &str,
     new_val: Value,
     columns: &Columns,
-    max_blob_size: Option<u64>,
+    options: impl Into<WriteOptions>,
 ) -> Result<Statement, PluginError> {
     require_column(columns, schema, table, col_name)?;
-    let mut binder = Binder::new(columns, max_blob_size);
+    let mut binder = Binder::new(columns, options);
     // The SET value is bound first, so it is `$1` whenever it binds anything.
     let set = binder.bind(col_name, new_val, true)?;
     let predicate = pk_predicate(&mut binder, pk_map, schema, table)?;

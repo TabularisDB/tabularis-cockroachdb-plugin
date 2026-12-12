@@ -1679,6 +1679,41 @@ fn bytes_arrays_round_trip_and_refuse_truncated_previews() {
 }
 
 #[test]
+fn jsonb_native_strings_round_trip_and_raw_text_is_explicit() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_jsonb_strings", "id INT PRIMARY KEY, j JSONB");
+    for (id, text) in ["true", "42", "null", "[]", "{}"].into_iter().enumerate() {
+        let r = p.call(
+            "insert_record",
+            json!({"table":"live_jsonb_strings", "data":{"id":id,"j":text}}),
+        );
+        assert_eq!(r["result"], 1, "{r}");
+        let value = rows_of(
+            &mut p,
+            &format!("SELECT j FROM live_jsonb_strings WHERE id={id}"),
+        )[0][0]
+            .clone();
+        assert_eq!(value, text);
+        let r = p.call("update_record", json!({"table":"live_jsonb_strings", "pk_map":{"id":id}, "col_name":"j", "new_val":value}));
+        assert_eq!(r["result"], 1, "{r}");
+    }
+    let types = rows_of(
+        &mut p,
+        "SELECT DISTINCT jsonb_typeof(j) FROM live_jsonb_strings",
+    );
+    assert_eq!(types, [json!(["string"])]);
+    let r = p.call("update_record", json!({"table":"live_jsonb_strings", "pk_map":{"id":0}, "col_name":"j", "new_val":"null", "jsonb_text":true}));
+    assert_eq!(r["result"], 1, "{r}");
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT j IS NULL, jsonb_typeof(j) FROM live_jsonb_strings WHERE id=0"
+        ),
+        [json!([false, "null"])]
+    );
+}
+
+#[test]
 fn quoted_enum_arrays_can_be_inserted_and_updated() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("CREATE SCHEMA IF NOT EXISTS live_enum_array");
@@ -1747,7 +1782,7 @@ fn every_value_type_survives_an_insert_and_a_read_back() {
         ("d", json!("0.001"), json!("0.001")),
         ("m", json!("sad"), json!("sad")),
         ("a", json!([9]), json!([9])),
-        ("j", json!("{\"x\": true}"), json!({"x": true})),
+        ("j", json!({"x": true}), json!({"x": true})),
         ("b", json!(false), json!(false)),
         ("s", Value::Null, Value::Null),
     ] {
