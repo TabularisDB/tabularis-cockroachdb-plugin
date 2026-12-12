@@ -588,23 +588,39 @@ pub async fn get_routine_parameters(id: Value, params: &Value) -> Value {
 
 /// The full `CREATE` statement of one routine. A function comes from
 /// `pg_get_functiondef(oid)`, which names exactly one overload. For a procedure
-/// it returns only the body on v24.3, so `SHOW CREATE PROCEDURE` supplies the
-/// statement and overloads are told apart by argument count.
+/// it returns only the body on v24.3, so resolve the signatures returned by
+/// `SHOW CREATE PROCEDURE` back to OIDs before choosing a statement.
 async fn routine_statement(
     c: &Ctx,
     name: &str,
-    identity: Option<&str>,
     oid: i64,
     kind: &str,
 ) -> Result<String, PluginError> {
     if kind == "p" {
-        let sql = format!(
-            "SELECT create_statement::STRING FROM [SHOW CREATE PROCEDURE {}]",
-            intro::qualified(&c.schema, name)
-        );
-        let rows = c.client.query(&sql, &[]).await?;
-        let statements: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        return Ok(intro::pick_overload(&statements, identity).unwrap_or_default());
+        let qualified = intro::qualified(&c.schema, name);
+        let sql =
+            format!("SELECT create_statement::STRING FROM [SHOW CREATE PROCEDURE {qualified}]");
+        for row in c.client.query(&sql, &[]).await? {
+            let statement: String = row.get(0);
+            let Some(args) = intro::header_args(&statement) else {
+                continue;
+            };
+            let signature = format!("{qualified}({})", intro::signature_args(args));
+            let resolved: Option<i64> = c
+                .client
+                .query_one(
+                    "SELECT pg_catalog.to_regprocedure($1)::OID::INT8",
+                    &[&signature],
+                )
+                .await?
+                .get(0);
+            if resolved == Some(oid) {
+                return Ok(statement);
+            }
+        }
+        return Err(PluginError::invalid_params(format!(
+            "could not resolve the selected overload of procedure '{name}'"
+        )));
     }
     // The OID came from the catalog as an integer, so it is safe to inline;
     // the server would otherwise infer an `oid` parameter that `i64` cannot bind.
@@ -622,7 +638,7 @@ pub async fn get_routine_definition(id: Value, params: &Value) -> Value {
             let c = ctx(params).await?;
             let (oid, kind) = find_routine(&c, name, identity).await?;
             Ok(Value::String(
-                routine_statement(&c, name, identity, oid, &kind).await?,
+                routine_statement(&c, name, oid, &kind).await?,
             ))
         }
         .await,
@@ -720,13 +736,13 @@ pub async fn drop_routine(id: Value, params: &Value) -> Value {
             let identity = identity_args_param(params);
             let c = ctx(params).await?;
             let (oid, kind) = find_routine(&c, name, identity).await?;
-            let statement = routine_statement(&c, name, identity, oid, &kind).await?;
+            let statement = routine_statement(&c, name, oid, &kind).await?;
             let args = intro::header_args(&statement).ok_or_else(|| {
                 PluginError::invalid_params(format!(
                     "could not read the argument list of routine '{name}'"
                 ))
             })?;
-            let sql = intro::drop_routine_sql(&kind, &c.schema, name, args);
+            let sql = intro::drop_routine_sql(&kind, &c.schema, name, &intro::signature_args(args));
             c.client.execute(&sql, &[]).await?;
             Ok(Value::Null)
         }

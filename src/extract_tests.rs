@@ -79,6 +79,33 @@ fn decimal_is_always_an_exact_string() {
 }
 
 #[test]
+fn jsonb_numbers_do_not_lose_digits_when_serialized() {
+    let body = r#"[123456789012345678901,0.0123456789012345678901,1.23e+123]"#;
+    let mut wire = vec![1];
+    wire.extend(body.as_bytes());
+    let value = decode(&Type::JSONB, &wire).unwrap();
+    assert!(value.as_array().unwrap().iter().all(Value::is_number));
+    assert_eq!(value.to_string(), body);
+}
+
+#[test]
+fn tsquery_decodes_all_weight_bits_and_the_prefix_flag() {
+    for (weight, prefix, expected) in [
+        (0, 0, "'foo'"),
+        (1, 0, "'foo':D"),
+        (2, 0, "'foo':C"),
+        (4, 0, "'foo':B"),
+        (8, 0, "'foo':A"),
+        (13, 1, "'foo':*ABD"),
+        (0, 1, "'foo':*"),
+        (15, 0, "'foo':ABCD"),
+    ] {
+        let wire = [0, 0, 0, 1, 1, weight, prefix, b'f', b'o', b'o', 0];
+        assert_eq!(decode(&Type::TSQUERY, &wire).unwrap(), expected);
+    }
+}
+
+#[test]
 fn text_and_json() {
     assert_eq!(
         decode(&Type::TEXT, "héllo".as_bytes()).unwrap(),

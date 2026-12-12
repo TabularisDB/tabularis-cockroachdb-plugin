@@ -613,6 +613,41 @@ fn query_decodes_values_and_keeps_big_ints_exact() {
 }
 
 #[test]
+fn exact_jsonb_numbers_and_tsquery_weights_survive_query_results() {
+    let Some(mut p) = Plugin::start() else { return };
+    let literal = r#"{"large":123456789012345678901,"nested":[0.123456789012345678901]}"#;
+    let query = format!(
+        "SELECT '{literal}'::JSONB, 'foo:*AB | bar:D'::TSQUERY, 'foo:*AB | bar:D'::TSQUERY::STRING"
+    );
+    let r = p.query(&query);
+    let row = &r["result"]["rows"][0];
+    assert_eq!(row[0].to_string(), literal, "{r}");
+    assert_eq!(row[1], row[2], "{r}");
+    assert!(
+        row[1].as_str().is_some_and(|query| query.contains("*AB")),
+        "{r}"
+    );
+}
+
+#[test]
+fn pagination_preserves_a_parenthesized_limit_and_offset() {
+    let Some(mut p) = Plugin::start() else { return };
+    for query in [
+        "(SELECT generate_series(1,8) AS n ORDER BY n LIMIT 4 OFFSET 1)",
+        "((SELECT generate_series(1,8) AS n ORDER BY n LIMIT 4 OFFSET 1))",
+    ] {
+        for (page, rows, more) in [(1, json!([[2], [3]]), true), (2, json!([[4], [5]]), false)] {
+            let r = p.call(
+                "execute_query",
+                json!({"query":query, "limit":2, "page":page}),
+            );
+            assert_eq!(r["result"]["rows"], rows, "{r}");
+            assert_eq!(r["result"]["pagination"]["has_more"], more, "{r}");
+        }
+    }
+}
+
+#[test]
 fn pagination_fetches_one_extra_row_to_report_has_more() {
     let Some(mut p) = Plugin::start() else { return };
     let page = |p: &mut Plugin, n: u64| {
@@ -3023,6 +3058,63 @@ fn routine_template_is_valid_sql_for_functions_and_procedures() {
     );
     assert!(routine_names("new_function").is_empty());
     assert!(routine_names("new_procedure").is_empty());
+}
+
+#[test]
+fn same_arity_procedures_use_the_selected_definition_and_drop_signature() {
+    if live_node().is_none() {
+        return;
+    }
+    seed();
+    run_sql(&format!(
+        "CREATE PROCEDURE {SCHEMA}.pr_exact(x INT8) LANGUAGE SQL AS $$ SELECT 101 $$"
+    ));
+    run_sql(&format!(
+        "CREATE PROCEDURE {SCHEMA}.pr_exact(x STRING DEFAULT '(') LANGUAGE SQL AS $$ SELECT 202 $$"
+    ));
+    let ids = routine_names("pr_exact");
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    let text = ids.iter().find(|s| s.contains("text")).unwrap();
+    for identity in &ids {
+        let expected = if identity == text {
+            "SELECT 202"
+        } else {
+            "SELECT 101"
+        };
+        let def = call(
+            "get_routine_definition",
+            json!({"routine_name":"pr_exact", "identity_args":identity}),
+        )
+        .unwrap();
+        assert!(def.as_str().is_some_and(|s| s.contains(expected)), "{def}");
+    }
+    call(
+        "drop_routine",
+        json!({"routine_name":"pr_exact", "identity_args":text}),
+    )
+    .unwrap();
+    let remaining = routine_names("pr_exact");
+    assert_eq!(
+        remaining,
+        ids.iter()
+            .filter(|id| *id != text)
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn generated_procedure_call_supplies_out_placeholders_in_order() {
+    if live_node().is_none() {
+        return;
+    }
+    seed();
+    run_sql(&format!("CREATE PROCEDURE {SCHEMA}.pr_out(IN a INT, OUT b INT, INOUT c INT) LANGUAGE SQL AS $$ SELECT a + 1, c + 2 $$"));
+    let sql = call("build_routine_call_sql", json!({"routine_name":"pr_out", "routine_type":"PROCEDURE", "args":[
+        {"mode":"IN", "value":"7", "is_raw":true}, {"mode":"OUT", "value":"99"}, {"mode":"INOUT", "value":"20", "is_raw":true}
+    ]})).unwrap();
+    let r = run_sql(sql.as_str().unwrap());
+    assert_eq!(r["rows"], json!([[8, 22]]), "{sql} -> {r}");
 }
 
 #[test]
