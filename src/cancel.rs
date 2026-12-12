@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use deadpool_postgres::{ClientWrapper, Object, StatementCache};
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 use crate::client::{Connection, PoolKind};
 
@@ -37,7 +37,14 @@ const FALLBACK_GRACE_STEP: std::time::Duration = std::time::Duration::from_milli
 
 type CancelAction = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
-static HANDLES: LazyLock<Mutex<HashMap<String, CancelAction>>> = LazyLock::new(Default::default);
+/// A JSON-RPC number and string with the same text are different IDs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum RequestId {
+    Number(Number),
+    String(String),
+}
+
+static HANDLES: LazyLock<Mutex<HashMap<RequestId, CancelAction>>> = LazyLock::new(Default::default);
 
 /// Session id per physical connection. deadpool gives a connection no id, but
 /// its statement cache is one `Arc` for the connection's whole life, so its
@@ -102,22 +109,21 @@ async fn cancel_by_sql(conn: &Connection, session_id: &str) -> Result<(), String
     result
 }
 
-/// Map key for a JSON-RPC id (numbers and strings both occur).
-pub fn key_for(id: &Value) -> Option<String> {
+fn key_for(id: &Value) -> Option<RequestId> {
     match id {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
+        Value::Number(n) => Some(RequestId::Number(n.clone())),
+        Value::String(s) => Some(RequestId::String(s.clone())),
+        _ => None,
     }
 }
 
-fn insert(key: String, action: CancelAction) {
+fn insert(key: RequestId, action: CancelAction) {
     if let Ok(mut h) = HANDLES.lock() {
         h.insert(key, action);
     }
 }
 
-fn remove(key: &str) {
+fn remove(key: &RequestId) {
     if let Ok(mut h) = HANDLES.lock() {
         h.remove(key);
     }
@@ -125,7 +131,7 @@ fn remove(key: &str) {
 
 /// Deregisters on drop. A guard without a key does nothing.
 pub struct CancelGuard {
-    key: Option<String>,
+    key: Option<RequestId>,
     /// Set when the run ends, so a late fallback cannot reach the next
     /// borrower of the connection.
     done: Arc<AtomicBool>,

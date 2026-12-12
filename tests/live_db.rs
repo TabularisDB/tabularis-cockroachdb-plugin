@@ -561,13 +561,17 @@ impl Plugin {
     fn send(&mut self, method: &str, extra: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        self.send_with_id(json!(id), method, extra);
+        id
+    }
+
+    fn send_with_id(&mut self, id: Value, method: &str, extra: Value) {
         let mut params = self.conn();
         for (k, v) in extra.as_object().unwrap() {
             params[k] = v.clone();
         }
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         writeln!(self.stdin, "{req}").unwrap();
-        id
     }
 
     fn recv(&self, secs: u64) -> Option<Value> {
@@ -877,6 +881,50 @@ fn cancel_stops_a_running_query_and_gets_no_reply_of_its_own() {
     .unwrap();
     let again = p.send("ping", json!({}));
     assert_eq!(p.recv(5).unwrap()["id"], again);
+}
+
+#[test]
+fn cancel_distinguishes_numeric_and_string_request_ids() {
+    let Some(mut p) = Plugin::start() else { return };
+    let numeric = p.send(
+        "execute_query",
+        json!({"query": "SELECT pg_sleep(60) AS cancel_id_numeric"}),
+    );
+    let text = json!(numeric.to_string());
+    p.send_with_id(
+        text.clone(),
+        "execute_query",
+        json!({"query": "SELECT pg_sleep(60) AS cancel_id_string"}),
+    );
+
+    // Wait for both statements to be running so a cancel cannot arrive
+    // before its request has registered a handler.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = p.query(
+            "SELECT count(*) FROM [SHOW CLUSTER STATEMENTS] \
+             WHERE query IN ('SELECT pg_sleep(60) AS cancel_id_numeric', \
+                             'SELECT pg_sleep(60) AS cancel_id_string')",
+        );
+        if r["result"]["rows"] == json!([[2]]) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{r}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    for id in [text, json!(numeric)] {
+        let notification = json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": id}});
+        writeln!(p.stdin, "{notification}").unwrap();
+        let r = p.recv(10).expect("cancelled query must answer");
+        assert_eq!(r["id"], id, "{r}");
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("SQLSTATE 57014")),
+            "{r}"
+        );
+    }
 }
 
 // ---- Regression: a host display limit must never change what a write does --
