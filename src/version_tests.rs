@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn trigger_introspection_starts_at_v24_3_3() {
+    for patch in 0..=4 {
+        let version = CrdbVersion::new(24, 3, patch);
+        assert!(version.supports_triggers());
+        assert_eq!(version.supports_trigger_introspection(), patch >= 3);
+    }
+    assert!(!CrdbVersion::new(24, 2, 99).supports_trigger_introspection());
+    assert!(CrdbVersion::new(25, 1, 0).supports_trigger_introspection());
+}
+
+#[test]
 fn parses_release_builds() {
     let v = parse_crdb_version(
         "CockroachDB CCL v24.3.4 (x86_64-pc-linux-gnu, built 2025/01/15 10:00:00, go1.22.8)",

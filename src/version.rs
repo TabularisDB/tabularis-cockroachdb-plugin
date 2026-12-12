@@ -48,6 +48,12 @@ impl CrdbVersion {
         self.at_least(24, 3)
     }
 
+    /// SHOW TRIGGERS and SHOW CREATE TRIGGER were backported in v24.3.3.
+    /// https://github.com/cockroachdb/cockroach/pull/135862
+    pub const fn supports_trigger_introspection(&self) -> bool {
+        self.at_least(25, 0) || (self.at_least(24, 3) && self.patch >= 3)
+    }
+
     pub const fn supports_vector_index(&self) -> bool {
         self.at_least(25, 2)
     }
