@@ -43,7 +43,7 @@ pub struct BindOptions<'a> {
     /// Canonical column type, e.g. `INT8`, `DECIMAL(10,2)`, `STRING[]`.
     pub column_type: Option<&'a str>,
     /// Schema-qualified, already-quoted enum type (`"public"."mood"`) when
-    /// the column is an enum.
+    /// the column is an enum or an array of that enum.
     pub enum_type: Option<&'a str>,
     pub allow_default: bool,
     /// Largest file accepted for a `BLOB_FILE_REF`; the host's `maxBlobSize`.
@@ -206,7 +206,7 @@ pub fn bind_value(value: Value, idx: usize, opts: &BindOptions) -> Result<BoundV
     }
 
     // 4. Enum columns bind as text and cast, whatever the JSON shape.
-    if let Some(enum_type) = opts.enum_type {
+    if let Some(enum_type) = opts.enum_type.filter(|_| kind != Some(Kind::Array)) {
         let text = match &value {
             Value::String(s) => s.clone(),
             Value::Array(_) | Value::Object(_) => return Err(err("enum value must be a string")),
@@ -464,11 +464,11 @@ fn bind_string(
             let t = s.trim();
             if t.starts_with('[') {
                 if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(t) {
-                    return cast_text(idx, pg_array_literal(&arr)?, target);
+                    return bind_array_literal(&arr, idx, opts);
                 }
             }
             // Already an array literal: `{1,2,3}`.
-            cast_text(idx, s, target)
+            cast_array_text(idx, s, opts)
         }
         Some(Kind::Text) | None => Ok(plain(idx, Box::new(s), Type::TEXT)),
     }
@@ -482,19 +482,66 @@ fn bind_array(
 ) -> Result<BoundValue, PluginError> {
     match kind {
         Some(Kind::Json) => Ok(plain(idx, Box::new(Value::Array(arr)), Type::JSONB)),
-        Some(Kind::Array) => cast_text(
-            idx,
-            pg_array_literal(&arr)?,
-            opts.column_type.unwrap_or("STRING[]"),
-        ),
+        Some(Kind::Array) => bind_array_literal(&arr, idx, opts),
         Some(_) => Err(err("cannot bind an array to a non-array column")),
         None => Err(err("binding an array needs the column type")),
     }
 }
 
-/// Text form of a one-dimensional array: `{1,"a b",NULL}`. Strings are
-/// always quoted, with `\` and `"` escaped; objects become quoted JSON.
+fn cast_array_text(
+    idx: usize,
+    text: String,
+    opts: &BindOptions,
+) -> Result<BoundValue, PluginError> {
+    if let Some(element) = opts.enum_type {
+        let target = format!("{}[]", enum_type_checked(element)?);
+        return Ok(cast_text_unchecked(idx, text, &target));
+    }
+    cast_text(idx, text, opts.column_type.unwrap_or("STRING[]"))
+}
+
+fn bind_array_literal(
+    arr: &[Value],
+    idx: usize,
+    opts: &BindOptions,
+) -> Result<BoundValue, PluginError> {
+    let bytes = opts
+        .column_type
+        .and_then(|t| t.trim().strip_suffix("[]"))
+        .is_some_and(|t| kind_of(t) == Kind::Bytes);
+    let max = opts.max_blob_size.unwrap_or(DEFAULT_MAX_BLOB_SIZE);
+    cast_array_text(idx, array_literal(arr, bytes.then_some(max))?, opts)
+}
+
+fn blob_array_element(value: &str, max: u64) -> Result<Option<String>, PluginError> {
+    let bytes = if let Some(rest) = value.strip_prefix("BLOB:") {
+        let size = rest
+            .split(':')
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(|| err("invalid BLOB size in BYTES array"))?;
+        let data = decode_blob(value).ok_or_else(|| err("invalid BLOB in BYTES array"))?;
+        if data.len() != size {
+            return Err(err(
+                "incomplete BLOB in BYTES array; use the full value, not a preview",
+            ));
+        }
+        data
+    } else if value.starts_with("BLOB_FILE_REF:") {
+        resolve_blob_file_ref(value, max).map_err(PluginError::invalid_params)?
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(format!("\\x{}", crate::extract::hex(&bytes))))
+}
+
+/// Text form of an array: `{1,"a b",NULL}`. Quote strings and escape `\`
+/// and `"`. BYTES elements use the server's hex form, not the host BLOB text.
 pub fn pg_array_literal(arr: &[Value]) -> Result<String, PluginError> {
+    array_literal(arr, None)
+}
+
+fn array_literal(arr: &[Value], byte_limit: Option<u64>) -> Result<String, PluginError> {
     let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     let mut parts = Vec::with_capacity(arr.len());
     for v in arr {
@@ -502,8 +549,11 @@ pub fn pg_array_literal(arr: &[Value]) -> Result<String, PluginError> {
             Value::Null => "NULL".to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
-            Value::String(s) => quote(s),
-            Value::Array(inner) => pg_array_literal(inner)?,
+            Value::String(s) => match byte_limit {
+                Some(max) => quote(blob_array_element(s, max)?.as_deref().unwrap_or(s)),
+                None => quote(s),
+            },
+            Value::Array(inner) => array_literal(inner, byte_limit)?,
             Value::Object(_) => quote(&v.to_string()),
         });
     }

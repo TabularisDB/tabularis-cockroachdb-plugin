@@ -13,8 +13,8 @@
 - `EXPLAIN (DISTSQL)` returns a diagram URL, `EXPLAIN (OPT)` an optimizer
   tree, `EXPLAIN ANALYZE (DEBUG)` a statement bundle. None of them map to the
   plan view; leave them to the SQL editor.
-- `EXPLAIN ANALYZE` runs the statement. For anything other than `SELECT`,
-  wrap it in `BEGIN; EXPLAIN ANALYZE ...; ROLLBACK;` so the user's data is
+- `EXPLAIN ANALYZE` runs the statement. Always wrap it in
+  `BEGIN; EXPLAIN ANALYZE ...; ROLLBACK;` so the user's data is
   not changed, unless the host already asked for that.
 
 ## Output format

@@ -1613,6 +1613,62 @@ fn unknown_tables_and_columns_are_reported_not_guessed() {
 }
 
 #[test]
+fn bytes_arrays_round_trip_and_refuse_truncated_previews() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_bytes_array", "id INT PRIMARY KEY, b BYTES[]");
+    let r = p.query("INSERT INTO live_bytes_array VALUES (1, ARRAY[decode('deadbeef','hex'), NULL, decode('','hex')]), (2, ARRAY[decode(repeat('ab', 11000),'hex')])");
+    assert!(r.get("error").is_none(), "{r}");
+    let rows = rows_of(&mut p, "SELECT b FROM live_bytes_array ORDER BY id");
+    let r = p.call(
+        "insert_record",
+        json!({"table":"live_bytes_array", "data":{"id":3,"b":rows[0][0]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"table":"live_bytes_array", "pk_map":{"id":1}, "col_name":"b", "new_val":rows[0][0].to_string()}));
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"table":"live_bytes_array", "pk_map":{"id":1}, "col_name":"b", "new_val":rows[1][0]}));
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("incomplete BLOB")),
+        "{r}"
+    );
+    let actual = rows_of(&mut p, "SELECT encode(b[1],'hex'), b[2] IS NULL, encode(b[3],'hex') FROM live_bytes_array WHERE id IN (1,3) ORDER BY id");
+    assert_eq!(
+        actual,
+        json!([["deadbeef", true, ""], ["deadbeef", true, ""]])
+            .as_array()
+            .unwrap()
+            .clone()
+    );
+}
+
+#[test]
+fn quoted_enum_arrays_can_be_inserted_and_updated() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("CREATE SCHEMA IF NOT EXISTS live_enum_array");
+    p.query("DROP TABLE IF EXISTS live_enum_array.t");
+    p.query("DROP TYPE IF EXISTS live_enum_array.\"Mood Type\"");
+    let r = p.query("CREATE TYPE live_enum_array.\"Mood Type\" AS ENUM ('sad','ok')");
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.query(
+        "CREATE TABLE live_enum_array.t (id INT PRIMARY KEY, m live_enum_array.\"Mood Type\"[])",
+    );
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.call(
+        "insert_record",
+        json!({"schema":"live_enum_array", "table":"t", "data":{"id":1,"m":["ok",null]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"schema":"live_enum_array", "table":"t", "pk_map":{"id":1}, "col_name":"m", "new_val":["sad",null]}));
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"schema":"live_enum_array", "table":"t", "pk_map":{"id":1}, "col_name":"m", "new_val":["invalid"]}));
+    assert!(r.get("error").is_some(), "{r}");
+    let r = p.query("SELECT m FROM live_enum_array.t");
+    assert_eq!(r["result"]["rows"], json!([[["sad", null]]]), "{r}");
+}
+
+#[test]
 fn every_value_type_survives_an_insert_and_a_read_back() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("DROP TYPE IF EXISTS live_c8_mood");
@@ -2726,6 +2782,37 @@ fn explain_analyze_has_timings_and_rolls_back_writes() {
 }
 
 #[test]
+fn explain_analyze_rolls_back_writes_inside_a_select_cte() {
+    let Some(mut p) = Plugin::start_with(json!({"poolMaxSize": 1})) else {
+        return;
+    };
+    fresh_table(&mut p, "live_explain_cte", "id INT PRIMARY KEY, v INT");
+    let r = p.query("INSERT INTO live_explain_cte VALUES (1,10)");
+    assert!(r.get("error").is_none(), "{r}");
+    for write in [
+        "INSERT INTO live_explain_cte VALUES (2,20)",
+        "UPDATE live_explain_cte SET v=20 WHERE id=1",
+        "DELETE FROM live_explain_cte WHERE id=1",
+    ] {
+        let r = p.call("explain_query", json!({"query":format!("WITH w AS ({write} RETURNING id) SELECT * FROM w"), "analyze":true}));
+        assert_eq!(r["result"]["has_analyze_data"], true, "{r}");
+        let r = p.query("SELECT id, v FROM live_explain_cte ORDER BY id");
+        assert_eq!(r["result"]["rows"], json!([[1, 10]]), "{r}");
+    }
+    let r = p.call(
+        "explain_query",
+        json!({"query":"INSERT INTO live_explain_cte VALUES (1,99)", "analyze":true}),
+    );
+    assert!(r.get("error").is_some(), "{r}");
+    let r = p.call(
+        "execute_query",
+        json!({"session_id":"after-explain", "query":"SELECT v FROM live_explain_cte"}),
+    );
+    assert_eq!(r["result"]["result"]["rows"], json!([[10]]), "{r}");
+    assert_eq!(r["result"]["in_transaction"], false, "{r}");
+}
+
+#[test]
 fn routines_list_functions_and_procedures_with_overloads() {
     let Some(r) = call("get_routines", json!({})) else {
         return;
@@ -2940,10 +3027,10 @@ fn routine_template_is_valid_sql_for_functions_and_procedures() {
 
 #[test]
 fn drop_routine_removes_only_the_chosen_overload() {
-    seed();
     if live_node().is_none() {
         return;
     }
+    seed();
     run_sql(&format!(
         "CREATE FUNCTION {SCHEMA}.fn_drop(a INT) RETURNS INT LANGUAGE SQL AS $$ SELECT a $$"
     ));
@@ -2975,10 +3062,10 @@ fn drop_routine_removes_only_the_chosen_overload() {
 
 #[test]
 fn drop_routine_handles_decimal_enum_and_out_arguments_and_procedures() {
-    seed();
     if live_node().is_none() {
         return;
     }
+    seed();
     run_sql(&format!(
         "CREATE FUNCTION {SCHEMA}.fn_hard(d DECIMAL(10,2), m {SCHEMA}.mood, OUT o INT) LANGUAGE SQL AS $$ SELECT 1 $$"
     ));

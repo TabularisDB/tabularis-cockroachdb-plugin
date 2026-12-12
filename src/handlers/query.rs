@@ -397,8 +397,7 @@ pub async fn cancel(id: Value, params: &Value) -> Value {
     }
 }
 
-/// The statement to run for a plan. `EXPLAIN ANALYZE` executes the statement,
-/// so anything but a plain `SELECT` runs inside a transaction that is rolled back.
+/// The statement to run for a plan. `EXPLAIN ANALYZE` executes the statement.
 fn explain_sql(query: &str, analyze: bool) -> String {
     let body = query.trim().trim_end_matches(';').trim_end();
     if analyze {
@@ -406,43 +405,6 @@ fn explain_sql(query: &str, analyze: bool) -> String {
     } else {
         format!("EXPLAIN {body}")
     }
-}
-
-fn is_plain_select(query: &str) -> bool {
-    match sqlkind::leading_keywords(query, 1)
-        .first()
-        .map(String::as_str)
-    {
-        Some("SELECT") => true,
-        Some("WITH") => sqlkind::with_main_keyword(query).as_deref() == Some("SELECT"),
-        _ => false,
-    }
-}
-
-async fn explain_lines(
-    client: &Object,
-    query: &str,
-    analyze: bool,
-) -> Result<Vec<String>, QueryError> {
-    let sql = explain_sql(query, analyze);
-    let wrap = analyze && !is_plain_select(query);
-    if wrap {
-        client.batch_execute("BEGIN").await?;
-    }
-    let outcome = client.query(sql.as_str(), &[]).await;
-    if wrap {
-        // Always undo, success or not: a failed statement leaves the transaction aborted.
-        if client.batch_execute("ROLLBACK").await.is_err() {
-            return Err(QueryError {
-                message: "could not roll back after EXPLAIN ANALYZE".into(),
-                sqlstate: None,
-            });
-        }
-    }
-    Ok(outcome?
-        .iter()
-        .filter_map(|r| r.try_get::<_, String>(0).ok())
-        .collect())
 }
 
 /// `explain_query`: run `EXPLAIN` (or `EXPLAIN ANALYZE` with `analyze: true`)
@@ -489,26 +451,43 @@ pub async fn explain_query(id: Value, params: &Value) -> Value {
     }
 
     let started = Instant::now();
-    let outcome = explain_lines(&client, query, analyze).await;
+    let outcome = async {
+        // Even SELECT can write through a CTE or a volatile function. Do not
+        // infer read-only behavior from the outer keyword.
+        if analyze {
+            client.batch_execute("BEGIN").await?;
+        }
+        client
+            .query(explain_sql(query, analyze).as_str(), &[])
+            .await
+    }
+    .await;
     drop(guard);
-    if dirty && client.batch_execute("RESET ALL").await.is_err() {
+    if analyze && client.batch_execute("ROLLBACK").await.is_err() {
+        drop(Object::take(client));
+        return error_response(id, -32603, "could not roll back after EXPLAIN ANALYZE");
+    }
+    if (dirty || analyze) && client.batch_execute("RESET ALL").await.is_err() {
         drop(Object::take(client));
     }
 
     match outcome {
-        Err(e) => error_response(id, -32603, &e.message),
-        Ok(lines) => match explain::parse_plan(&lines) {
-            Ok(mut plan) => {
-                if plan.execution_time_ms.is_none() && analyze {
-                    plan.execution_time_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+        Err(e) => error_response(id, -32603, &describe_pg_error(&e)),
+        Ok(rows) => {
+            let lines: Vec<String> = rows.iter().filter_map(|r| r.try_get(0).ok()).collect();
+            match explain::parse_plan(&lines) {
+                Ok(mut plan) => {
+                    if plan.execution_time_ms.is_none() && analyze {
+                        plan.execution_time_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    ok_response(id, plan.to_value(query, &lines.join("\n")))
                 }
-                ok_response(id, plan.to_value(query, &lines.join("\n")))
+                Err(e) => error_response(
+                    id,
+                    -32603,
+                    &format!("Could not read the plan for `{}`: {e}", query.trim()),
+                ),
             }
-            Err(e) => error_response(
-                id,
-                -32603,
-                &format!("Could not read the plan for `{}`: {e}", query.trim()),
-            ),
-        },
+        }
     }
 }

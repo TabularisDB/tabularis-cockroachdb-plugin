@@ -98,9 +98,16 @@ pub async fn prepare(target: &Target) -> Result<Prepared, PluginError> {
     };
     let rows = client
         .query(
-            "SELECT column_name::STRING, crdb_sql_type::STRING, data_type::STRING, \
-                    udt_schema::STRING, udt_name::STRING \
-             FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2",
+            "SELECT c.column_name::STRING, c.crdb_sql_type::STRING, c.data_type::STRING, \
+                    c.udt_schema::STRING, c.udt_name::STRING, \
+                    elem_ns.nspname::STRING, elem.typname::STRING \
+             FROM information_schema.columns c \
+             LEFT JOIN pg_catalog.pg_namespace ns ON ns.nspname = c.udt_schema \
+             LEFT JOIN pg_catalog.pg_type arr ON c.data_type = 'ARRAY' \
+                  AND arr.typnamespace = ns.oid AND arr.typname = c.udt_name \
+             LEFT JOIN pg_catalog.pg_type elem ON elem.oid = arr.typelem AND elem.typtype = 'e' \
+             LEFT JOIN pg_catalog.pg_namespace elem_ns ON elem_ns.oid = elem.typnamespace \
+             WHERE c.table_schema = $1 AND c.table_name = $2",
             &[&schema, &target.table],
         )
         .await?;
@@ -120,9 +127,15 @@ pub async fn prepare(target: &Target) -> Result<Prepared, PluginError> {
                 String,
                 String,
             ) = (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
-            let enum_type = data_type
-                .eq_ignore_ascii_case("USER-DEFINED")
-                .then(|| crate::binding::quote_enum_type(&udt_schema, &udt_name));
+            let elem_schema: Option<String> = r.get(5);
+            let elem_name: Option<String> = r.get(6);
+            let enum_type = if data_type.eq_ignore_ascii_case("USER-DEFINED") {
+                Some(crate::binding::quote_enum_type(&udt_schema, &udt_name))
+            } else {
+                elem_schema
+                    .zip(elem_name)
+                    .map(|(schema, name)| crate::binding::quote_enum_type(&schema, &name))
+            };
             (
                 name,
                 ColumnInfo {
