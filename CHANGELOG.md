@@ -9,6 +9,25 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-12
+
+### Changed
+
+- **Breaking for direct JSON-RPC callers:** JSONB writes now preserve native
+  strings. Calls to `insert_record` and `update_record` that send serialized
+  JSON text in strings must set `jsonb_text: true`. Pass native JSON values
+  without this flag. RPC `null` still means SQL `NULL` (#80).
+
+### Fixed
+
+- Reject incomplete scalar BLOB previews without overwriting the stored value (#79).
+- Paginate grouped `SELECT` statements after `WITH` without fetching all rows (#81).
+- Preserve vector dimensions and spatial constraints in column metadata (#82).
+- Return a bounded busy error when `ping` cannot check out a query connection (#83).
+- Report that trigger browsing needs v24.3.3 on older v24.3 patches (#84).
+- Preserve significant spaces in quoted DDL identifiers (#85).
+- Keep explicit index keys whose names resemble generated shard columns (#86).
+
 ## [1.2.5] - 2026-12-12
 
 ### Fixed
