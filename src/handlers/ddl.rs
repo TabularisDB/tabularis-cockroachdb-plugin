@@ -35,8 +35,7 @@ use crate::settings;
 fn text<'a>(params: &'a Value, keys: &[&str]) -> Result<&'a str, PluginError> {
     keys.iter()
         .find_map(|k| params.get(*k).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| PluginError::invalid_params(format!("missing parameter '{}'", keys[0])))
 }
 
