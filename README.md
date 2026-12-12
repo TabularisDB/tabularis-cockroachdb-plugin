@@ -32,7 +32,7 @@ wire protocol, but its catalog, type system, DDL, transaction model, and
 `EXPLAIN` output differ from PostgreSQL in ways that a plain PostgreSQL driver
 gets wrong. This plugin handles those differences natively.
 
-> **Status: stable (`1.2.2`).** Connecting (including TLS and certificate
+> **Status: stable (`1.2.3`).** Connecting (including TLS and certificate
 > auth), browsing the schema, running queries with cancellation and retries,
 > editing rows, managing tables, columns, indexes, foreign keys and views,
 > materialized views, `EXPLAIN` / `EXPLAIN ANALYZE` as visual plans, and
