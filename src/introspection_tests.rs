@@ -154,6 +154,24 @@ fn cols(entries: &[Value], index: &str) -> Vec<String> {
 }
 
 #[test]
+fn column_json_preserves_modifiers_not_represented_in_other_fields() {
+    for ty in ["VECTOR(3)", "GEOMETRY(POINT,4326)", "TIMESTAMP(3)"] {
+        let value = column_json(&ColumnRow {
+            sql_type: ty.into(),
+            ..Default::default()
+        });
+        assert_eq!(value["data_type"], ty);
+    }
+    let value = column_json(&ColumnRow {
+        sql_type: "VARCHAR(20)".into(),
+        char_len: Some(20),
+        ..Default::default()
+    });
+    assert_eq!(value["data_type"], "VARCHAR");
+    assert_eq!(value["character_maximum_length"], 20);
+}
+
+#[test]
 fn one_entry_per_key_column_in_key_order() {
     let rows = vec![idx("b", 2, "y"), idx("a", 1, "x"), idx("b", 1, "z")];
     let out = index_entries(rows, None);

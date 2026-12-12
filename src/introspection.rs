@@ -244,7 +244,28 @@ pub fn column_json(r: &ColumnRow) -> Value {
     let data_type = if r.data_type.eq_ignore_ascii_case("USER-DEFINED") {
         format!("ENUM({})", r.udt_name)
     } else {
-        base_type_name(&r.sql_type)
+        let base = base_type_name(&r.sql_type);
+        let base_element = base.trim_end_matches("[]").to_ascii_uppercase();
+        // Strip only modifiers represented elsewhere in the response. The
+        // catalog's length/precision fields cannot describe, for example,
+        // VECTOR dimensions, spatial subtype/SRID or timestamp precision.
+        let has_structured_modifier = (base_element == "DECIMAL" && r.num_precision.is_some())
+            || (r.char_len.is_some()
+                && matches!(
+                    base_element.as_str(),
+                    "STRING"
+                        | "VARCHAR"
+                        | "CHAR"
+                        | "CHARACTER"
+                        | "CHARACTER VARYING"
+                        | "BIT"
+                        | "VARBIT"
+                ));
+        if has_structured_modifier {
+            base
+        } else {
+            r.sql_type.clone()
+        }
     };
     // Precision and scale are only modifiers on DECIMAL; integer and float
     // columns report their bit width there, which must not reach the DDL.

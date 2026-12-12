@@ -280,6 +280,39 @@ fn columns_report_types_comments_and_hide_rowid() {
 }
 
 #[test]
+fn column_metadata_can_recreate_vector_and_spatial_constraints() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_type_modifiers",
+        "id INT PRIMARY KEY, v VECTOR(3), g GEOMETRY(POINT,4326)",
+    );
+    let columns = p.call(
+        "get_columns",
+        json!({"schema":"public", "table":"live_type_modifiers"}),
+    );
+    assert_eq!(columns["result"][1]["data_type"], "VECTOR(3)", "{columns}");
+    assert_eq!(
+        columns["result"][2]["data_type"], "GEOMETRY(POINT,4326)",
+        "{columns}"
+    );
+    p.query("DROP TABLE IF EXISTS live_type_modifiers_copy");
+    let ddl = p.call("get_create_table_sql", json!({"schema":"public","table_name":"live_type_modifiers_copy","columns":columns["result"]}));
+    for sql in ddl["result"].as_array().expect("generated SQL") {
+        let r = p.query(sql.as_str().unwrap());
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let r = p.query("INSERT INTO live_type_modifiers_copy (id, v) VALUES (1, '[1,2]'::VECTOR)");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("expected 3 dimensions"),
+        "{r}"
+    );
+}
+
+#[test]
 fn composite_foreign_key_pairs_columns_by_position() {
     let Some(r) = call("get_foreign_keys", json!({"table": "child"})) else {
         return;
