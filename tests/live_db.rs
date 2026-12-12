@@ -1915,6 +1915,38 @@ fn temp_path(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn scalar_blob_writes_refuse_previews_and_accept_full_values() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_scalar_blob", "id INT PRIMARY KEY, b BYTES");
+    let r = p.query("INSERT INTO live_scalar_blob VALUES (1, decode(repeat('ab', 11000), 'hex'))");
+    assert!(r.get("error").is_none(), "{r}");
+    let preview = rows_of(&mut p, "SELECT b FROM live_scalar_blob")[0][0].clone();
+    let r = p.call(
+        "update_record",
+        json!({"table":"live_scalar_blob", "pk_map":{"id":1}, "col_name":"b", "new_val":preview}),
+    );
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not a preview"),
+        "{r}"
+    );
+    let full = p.call(
+        "fetch_blob_as_data_url",
+        json!({"table":"live_scalar_blob", "pk_map":{"id":1}, "col_name":"b"}),
+    );
+    assert!(full.get("error").is_none(), "{full}");
+    let r = p.call(
+        "insert_record",
+        json!({"table":"live_scalar_blob", "data":{"id":2,"b":full["result"]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let rows = rows_of(&mut p, "SELECT length(b), b = decode(repeat('ab', 11000), 'hex') FROM live_scalar_blob ORDER BY id");
+    assert_eq!(rows, vec![json!([11000, true]), json!([11000, true])]);
+}
+
+#[test]
 fn blob_cells_can_be_previewed_and_saved_to_a_file() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(

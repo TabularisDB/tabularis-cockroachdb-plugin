@@ -71,13 +71,25 @@ pub fn resolve_blob_file_ref(value: &str, max_size: u64) -> Result<Vec<u8>, Stri
     std::fs::read(path).map_err(|e| format!("cannot read BLOB file '{path}': {e}"))
 }
 
-/// Decode the wire format back to bytes. `None` when `value` is not in that
-/// format, so callers can treat it as a plain string.
-pub fn decode_blob(value: &str) -> Option<Vec<u8>> {
-    let rest = value.strip_prefix("BLOB:")?;
-    let (_, rest) = rest.split_once(':')?;
-    let (_, data) = rest.split_once(':')?;
-    STANDARD.decode(data).ok()
+/// Decode a complete BLOB for writing. A preview carries the original size
+/// but only a prefix of the payload, so it must never be saved as-is.
+pub fn decode_blob(value: &str) -> Result<Vec<u8>, String> {
+    let mut parts = value
+        .strip_prefix("BLOB:")
+        .ok_or("invalid BLOB format")?
+        .splitn(3, ':');
+    let size: usize = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or("invalid BLOB size")?;
+    let _mime = parts.next();
+    let data = STANDARD
+        .decode(parts.next().ok_or("invalid BLOB format")?)
+        .map_err(|_| "invalid BLOB payload")?;
+    if data.len() != size {
+        return Err("incomplete BLOB or incorrect size; use the full value, not a preview".into());
+    }
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -89,7 +101,11 @@ mod tests {
         let bytes = [1u8, 2, 3, 255];
         let s = encode_blob_full(&bytes);
         assert!(s.starts_with("BLOB:4:application/octet-stream:"));
-        assert_eq!(decode_blob(&s), Some(bytes.to_vec()));
+        assert_eq!(decode_blob(&s), Ok(bytes.to_vec()));
+        for size in [0, MAX_BLOB_PREVIEW_SIZE] {
+            let bytes = vec![7; size];
+            assert_eq!(decode_blob(&encode_blob(&bytes)), Ok(bytes));
+        }
     }
 
     #[test]
@@ -103,8 +119,7 @@ mod tests {
         let big = vec![7u8; MAX_BLOB_PREVIEW_SIZE + 100];
         let s = encode_blob(&big);
         assert!(s.starts_with(&format!("BLOB:{}:", big.len())));
-        let payload = decode_blob(&s).unwrap();
-        assert_eq!(payload.len(), MAX_BLOB_PREVIEW_SIZE);
+        assert!(decode_blob(&s).unwrap_err().contains("not a preview"));
         assert_eq!(
             decode_blob(&encode_blob_full(&big)).unwrap().len(),
             big.len()
@@ -165,8 +180,13 @@ mod tests {
 
     #[test]
     fn rejects_non_blob_strings() {
-        assert_eq!(decode_blob("hello"), None);
-        assert_eq!(decode_blob("BLOB:1:text"), None);
-        assert_eq!(decode_blob("BLOB:1:text/plain:!!!"), None);
+        for invalid in [
+            "hello",
+            "BLOB:1:text",
+            "BLOB:1:text/plain:!!!",
+            "BLOB:0:x:AA==",
+        ] {
+            assert!(decode_blob(invalid).is_err(), "{invalid}");
+        }
     }
 }
