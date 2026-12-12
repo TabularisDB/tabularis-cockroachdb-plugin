@@ -96,8 +96,12 @@ differences:
 9. Temporal types: bind as text and cast to the column type. CockroachDB
    parses the ISO forms.
 10. `UUID`: validate the shape, bind as `uuid::Uuid`.
-11. `JSONB`: bind the JSON value as `serde_json::Value`. A string that holds
-    JSON is parsed first.
+11. `JSONB`: bind the native JSON value as `serde_json::Value`. A string stays
+    a JSON string, even if its contents look like serialized JSON. A caller
+    supplying serialized JSON text can set `jsonb_text: true` on
+    `insert_record` or `update_record`; invalid text then fails rather than
+    changing the stored type. RPC `null` still means SQL `NULL`; use the text
+    `"null"` with `jsonb_text: true` to write JSONB null.
 12. Arrays: JSON arrays, bound as text in array-literal form and cast to
     `<element>[]`.
 13. `INET`, `BIT`, `INTERVAL`, spatial, `VECTOR`: text with a cast to the

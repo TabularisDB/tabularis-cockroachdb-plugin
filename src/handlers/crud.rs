@@ -69,11 +69,17 @@ pub fn pk_map_param(params: &Value) -> Result<Map<String, Value>, PluginError> {
     }
 }
 
-fn max_blob_size(params: &Value) -> Option<u64> {
-    params
-        .get("max_blob_size")
-        .and_then(Value::as_u64)
-        .filter(|n| *n > 0)
+fn write_options(params: &Value) -> crud::WriteOptions {
+    crud::WriteOptions {
+        max_blob_size: params
+            .get("max_blob_size")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0),
+        jsonb_text: params
+            .get("jsonb_text")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
 }
 
 /// A connection plus the resolved schema and the table's columns.
@@ -245,7 +251,7 @@ async fn insert(params: &Value) -> Result<u64, PluginError> {
         &target.table,
         &data,
         &prep.columns,
-        max_blob_size(params),
+        write_options(params),
     )?;
     run_write(prep.client, &stmt, false)
         .await
@@ -273,7 +279,7 @@ async fn update(params: &Value) -> Result<u64, PluginError> {
         col_name,
         new_val,
         &prep.columns,
-        max_blob_size(params),
+        write_options(params),
     )?;
     let affected = run_write(prep.client, &stmt, true)
         .await
