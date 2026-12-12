@@ -561,13 +561,17 @@ impl Plugin {
     fn send(&mut self, method: &str, extra: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        self.send_with_id(json!(id), method, extra);
+        id
+    }
+
+    fn send_with_id(&mut self, id: Value, method: &str, extra: Value) {
         let mut params = self.conn();
         for (k, v) in extra.as_object().unwrap() {
             params[k] = v.clone();
         }
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         writeln!(self.stdin, "{req}").unwrap();
-        id
     }
 
     fn recv(&self, secs: u64) -> Option<Value> {
@@ -877,6 +881,50 @@ fn cancel_stops_a_running_query_and_gets_no_reply_of_its_own() {
     .unwrap();
     let again = p.send("ping", json!({}));
     assert_eq!(p.recv(5).unwrap()["id"], again);
+}
+
+#[test]
+fn cancel_distinguishes_numeric_and_string_request_ids() {
+    let Some(mut p) = Plugin::start() else { return };
+    let numeric = p.send(
+        "execute_query",
+        json!({"query": "SELECT pg_sleep(60) AS cancel_id_numeric"}),
+    );
+    let text = json!(numeric.to_string());
+    p.send_with_id(
+        text.clone(),
+        "execute_query",
+        json!({"query": "SELECT pg_sleep(60) AS cancel_id_string"}),
+    );
+
+    // Wait for both statements to be running so a cancel cannot arrive
+    // before its request has registered a handler.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = p.query(
+            "SELECT count(*) FROM [SHOW CLUSTER STATEMENTS] \
+             WHERE query IN ('SELECT pg_sleep(60) AS cancel_id_numeric', \
+                             'SELECT pg_sleep(60) AS cancel_id_string')",
+        );
+        if r["result"]["rows"] == json!([[2]]) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{r}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    for id in [text, json!(numeric)] {
+        let notification = json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": id}});
+        writeln!(p.stdin, "{notification}").unwrap();
+        let r = p.recv(10).expect("cancelled query must answer");
+        assert_eq!(r["id"], id, "{r}");
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("SQLSTATE 57014")),
+            "{r}"
+        );
+    }
 }
 
 // ---- Regression: a host display limit must never change what a write does --
@@ -1562,6 +1610,62 @@ fn unknown_tables_and_columns_are_reported_not_guessed() {
     let r = p.call("insert_record", json!({}));
     assert_eq!(r["error"]["code"], -32602, "{r}");
     p.query("DROP TABLE live_c7");
+}
+
+#[test]
+fn bytes_arrays_round_trip_and_refuse_truncated_previews() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_bytes_array", "id INT PRIMARY KEY, b BYTES[]");
+    let r = p.query("INSERT INTO live_bytes_array VALUES (1, ARRAY[decode('deadbeef','hex'), NULL, decode('','hex')]), (2, ARRAY[decode(repeat('ab', 11000),'hex')])");
+    assert!(r.get("error").is_none(), "{r}");
+    let rows = rows_of(&mut p, "SELECT b FROM live_bytes_array ORDER BY id");
+    let r = p.call(
+        "insert_record",
+        json!({"table":"live_bytes_array", "data":{"id":3,"b":rows[0][0]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"table":"live_bytes_array", "pk_map":{"id":1}, "col_name":"b", "new_val":rows[0][0].to_string()}));
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"table":"live_bytes_array", "pk_map":{"id":1}, "col_name":"b", "new_val":rows[1][0]}));
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("incomplete BLOB")),
+        "{r}"
+    );
+    let actual = rows_of(&mut p, "SELECT encode(b[1],'hex'), b[2] IS NULL, encode(b[3],'hex') FROM live_bytes_array WHERE id IN (1,3) ORDER BY id");
+    assert_eq!(
+        actual,
+        json!([["deadbeef", true, ""], ["deadbeef", true, ""]])
+            .as_array()
+            .unwrap()
+            .clone()
+    );
+}
+
+#[test]
+fn quoted_enum_arrays_can_be_inserted_and_updated() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("CREATE SCHEMA IF NOT EXISTS live_enum_array");
+    p.query("DROP TABLE IF EXISTS live_enum_array.t");
+    p.query("DROP TYPE IF EXISTS live_enum_array.\"Mood Type\"");
+    let r = p.query("CREATE TYPE live_enum_array.\"Mood Type\" AS ENUM ('sad','ok')");
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.query(
+        "CREATE TABLE live_enum_array.t (id INT PRIMARY KEY, m live_enum_array.\"Mood Type\"[])",
+    );
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.call(
+        "insert_record",
+        json!({"schema":"live_enum_array", "table":"t", "data":{"id":1,"m":["ok",null]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"schema":"live_enum_array", "table":"t", "pk_map":{"id":1}, "col_name":"m", "new_val":["sad",null]}));
+    assert_eq!(r["result"], 1, "{r}");
+    let r = p.call("update_record", json!({"schema":"live_enum_array", "table":"t", "pk_map":{"id":1}, "col_name":"m", "new_val":["invalid"]}));
+    assert!(r.get("error").is_some(), "{r}");
+    let r = p.query("SELECT m FROM live_enum_array.t");
+    assert_eq!(r["result"]["rows"], json!([[["sad", null]]]), "{r}");
 }
 
 #[test]
@@ -2678,6 +2782,37 @@ fn explain_analyze_has_timings_and_rolls_back_writes() {
 }
 
 #[test]
+fn explain_analyze_rolls_back_writes_inside_a_select_cte() {
+    let Some(mut p) = Plugin::start_with(json!({"poolMaxSize": 1})) else {
+        return;
+    };
+    fresh_table(&mut p, "live_explain_cte", "id INT PRIMARY KEY, v INT");
+    let r = p.query("INSERT INTO live_explain_cte VALUES (1,10)");
+    assert!(r.get("error").is_none(), "{r}");
+    for write in [
+        "INSERT INTO live_explain_cte VALUES (2,20)",
+        "UPDATE live_explain_cte SET v=20 WHERE id=1",
+        "DELETE FROM live_explain_cte WHERE id=1",
+    ] {
+        let r = p.call("explain_query", json!({"query":format!("WITH w AS ({write} RETURNING id) SELECT * FROM w"), "analyze":true}));
+        assert_eq!(r["result"]["has_analyze_data"], true, "{r}");
+        let r = p.query("SELECT id, v FROM live_explain_cte ORDER BY id");
+        assert_eq!(r["result"]["rows"], json!([[1, 10]]), "{r}");
+    }
+    let r = p.call(
+        "explain_query",
+        json!({"query":"INSERT INTO live_explain_cte VALUES (1,99)", "analyze":true}),
+    );
+    assert!(r.get("error").is_some(), "{r}");
+    let r = p.call(
+        "execute_query",
+        json!({"session_id":"after-explain", "query":"SELECT v FROM live_explain_cte"}),
+    );
+    assert_eq!(r["result"]["result"]["rows"], json!([[10]]), "{r}");
+    assert_eq!(r["result"]["in_transaction"], false, "{r}");
+}
+
+#[test]
 fn routines_list_functions_and_procedures_with_overloads() {
     let Some(r) = call("get_routines", json!({})) else {
         return;
@@ -2892,10 +3027,10 @@ fn routine_template_is_valid_sql_for_functions_and_procedures() {
 
 #[test]
 fn drop_routine_removes_only_the_chosen_overload() {
-    seed();
     if live_node().is_none() {
         return;
     }
+    seed();
     run_sql(&format!(
         "CREATE FUNCTION {SCHEMA}.fn_drop(a INT) RETURNS INT LANGUAGE SQL AS $$ SELECT a $$"
     ));
@@ -2927,10 +3062,10 @@ fn drop_routine_removes_only_the_chosen_overload() {
 
 #[test]
 fn drop_routine_handles_decimal_enum_and_out_arguments_and_procedures() {
-    seed();
     if live_node().is_none() {
         return;
     }
+    seed();
     run_sql(&format!(
         "CREATE FUNCTION {SCHEMA}.fn_hard(d DECIMAL(10,2), m {SCHEMA}.mood, OUT o INT) LANGUAGE SQL AS $$ SELECT 1 $$"
     ));

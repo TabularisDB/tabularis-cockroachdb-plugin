@@ -9,6 +9,16 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-12
+
+### Fixed
+
+- Roll back `EXPLAIN ANALYZE` even when a write is inside a `SELECT` CTE (#67).
+- Preserve binary array elements on save and reject incomplete BLOB previews (#68).
+- Bind arrays of enum types with quoted names (#74).
+- Distinguish numeric and string request IDs in query cancellation (#75).
+- Skip routine integration tests when no live database is configured (#76).
+
 ## [1.2.3] - 2026-12-12
 
 Dependency maintenance release. No new plugin features.
