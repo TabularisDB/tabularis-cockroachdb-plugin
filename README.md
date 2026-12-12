@@ -37,7 +37,7 @@ gets wrong. This plugin handles those differences natively.
 > editing rows, managing tables, columns, indexes, foreign keys and views,
 > materialized views, `EXPLAIN` / `EXPLAIN ANALYZE` as visual plans, and
 > browsing, running, creating and dropping functions and procedures, and
-> listing, showing, creating and dropping triggers (v24.3+) all work.
+> creating and dropping triggers (v24.3+), and browsing them (v24.3.3+), all work.
 > Sequences and database-level multi-region metadata are not available; see
 > [Known limitations](#known-limitations). The `.tabularium` manifest
 > advertises only what is implemented.
@@ -102,10 +102,10 @@ Available in this release:
   generated SQL before it runs. Types, defaults and view queries are checked so
   they cannot end the statement or start a comment, names are always quoted, and
   drops never cascade.
-- **Triggers** (CockroachDB v24.3+): the explorer lists the triggers of a schema
-  with their table, timing and events, shows a trigger's `CREATE TRIGGER` text,
-  creates one and drops one. Server versions before v24.3 have no triggers, so
-  the list is empty there. `DROP` never cascades.
+- **Triggers** (CockroachDB v24.3+): creates and drops triggers. Listing a
+  schema's triggers and viewing their `CREATE TRIGGER` text need v24.3.3 or
+  newer. Server versions before v24.3 have no triggers, so the list is empty
+  there. `DROP` never cascades.
 - **Autocomplete vocabulary**: on top of the PostgreSQL completions, the editor
   suggests CockroachDB keywords (`AS OF SYSTEM TIME`, `REGIONAL BY ROW`,
   `STORING`, `UPSERT`, `RETURNING NOTHING`, `SHOW JOBS`, `SPLIT AT`, `BACKUP`

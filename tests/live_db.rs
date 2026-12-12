@@ -3476,9 +3476,46 @@ fn server_is_v24() -> bool {
         .contains(" v24.")
 }
 
+fn server_is_early_v24_3() -> bool {
+    let r = trg_raw("test_connection", json!({})).expect("live node");
+    let version = r["result"]["version"].as_str().expect("server version");
+    version
+        .split_whitespace()
+        .any(|v| matches!(v, "v24.3.0" | "v24.3.1" | "v24.3.2"))
+}
+
+#[test]
+fn early_v24_3_reports_unavailable_trigger_metadata() {
+    if live_node().is_none() || !server_is_early_v24_3() {
+        return;
+    }
+    create_audit_trigger("trg_early", "quiet", "INSERT");
+    for (method, args) in [
+        ("get_triggers", json!({})),
+        (
+            "get_trigger_definition",
+            json!({"table_name":"quiet", "trigger_name":"trg_early"}),
+        ),
+    ] {
+        let r = trg_raw(method, args).unwrap();
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("browsing them needs v24.3.3"),
+            "{r}"
+        );
+    }
+    trg_ok(
+        "drop_trigger",
+        json!({"table_name":"quiet", "trigger_name":"trg_early"}),
+    )
+    .unwrap();
+}
+
 #[test]
 fn triggers_are_listed_with_timing_event_and_a_definition_the_host_can_read() {
-    if live_node().is_none() {
+    if live_node().is_none() || server_is_early_v24_3() {
         return;
     }
     create_audit_trigger("trg_list", "t_list", "INSERT OR UPDATE");
@@ -3516,7 +3553,7 @@ fn triggers_are_listed_with_timing_event_and_a_definition_the_host_can_read() {
 
 #[test]
 fn a_trigger_on_a_table_past_the_first_batch_is_found() {
-    if live_node().is_none() {
+    if live_node().is_none() || server_is_early_v24_3() {
         return;
     }
     create_audit_trigger("trg_late", "b55", "DELETE");
@@ -3586,7 +3623,7 @@ fn created_triggers_fire_and_unknown_ones_are_errors() {
 
 #[test]
 fn drop_trigger_removes_only_that_trigger_and_missing_ones_are_errors() {
-    if live_node().is_none() {
+    if live_node().is_none() || server_is_early_v24_3() {
         return;
     }
     create_audit_trigger("trg_keep", "t_drop", "INSERT");
@@ -3622,7 +3659,7 @@ fn drop_trigger_removes_only_that_trigger_and_missing_ones_are_errors() {
 /// still drop it. The definition comes from `pg_get_triggerdef` where that exists.
 #[test]
 fn a_trigger_name_that_needs_quoting_is_listed_under_its_real_name_and_dropped() {
-    if live_node().is_none() {
+    if live_node().is_none() || server_is_early_v24_3() {
         return;
     }
     create_audit_trigger("Mixed Trg", "t_quote", "INSERT");

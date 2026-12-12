@@ -19,6 +19,7 @@ use crate::rpc::result_response;
 use crate::settings;
 use crate::triggers as t;
 use crate::utils::identifiers::quote_identifier;
+use crate::version::CrdbVersion;
 
 /// Tables asked per round trip. One statement per table keeps a failure local,
 /// and a failing batch falls back to one table at a time.
@@ -26,13 +27,27 @@ const SHOW_BATCH: usize = 50;
 
 const TRIGGERS_NEED: &str = "Triggers need CockroachDB v24.3 or newer";
 
-/// Whether the connected server has triggers. Known once a connection exists.
-fn supported(params: &Value) -> bool {
+const TRIGGER_METADATA_NEEDS: &str =
+    "CockroachDB supports creating triggers on this release, but browsing them needs v24.3.3 or newer";
+
+/// The server version is known once the metadata connection exists.
+fn server_version(params: &Value) -> Option<CrdbVersion> {
     let conn = ConnectionParams::from_value(inner_params(params));
     client::get_pool(&conn, PoolKind::Metadata)
         .ok()
         .and_then(|e| e.server_info())
-        .is_none_or(|i| i.version.supports_triggers())
+        .map(|i| i.version)
+}
+
+fn supported(params: &Value) -> bool {
+    server_version(params).is_none_or(|v| v.supports_triggers())
+}
+
+fn check_introspection(params: &Value) -> Result<(), PluginError> {
+    if server_version(params).is_some_and(|v| !v.supports_trigger_introspection()) {
+        return Err(PluginError::invalid_params(TRIGGER_METADATA_NEEDS));
+    }
+    Ok(())
 }
 
 fn trigger_name(params: &Value) -> Result<&str, PluginError> {
@@ -138,6 +153,7 @@ pub async fn get_triggers(id: Value, params: &Value) -> Value {
             if !supported(params) {
                 return Ok(json!([]));
             }
+            check_introspection(params)?;
             let tables: Vec<String> = list_relations(&c, RelKind::Table)
                 .await?
                 .into_iter()
@@ -172,6 +188,7 @@ pub async fn get_trigger_definition(id: Value, params: &Value) -> Value {
             if !supported(params) {
                 return Err(PluginError::invalid_params(TRIGGERS_NEED));
             }
+            check_introspection(params)?;
             match definition(&c, table, name).await {
                 Some(text) => Ok(Value::String(text)),
                 None => Err(PluginError::internal(format!(
