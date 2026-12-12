@@ -9,6 +9,16 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-12
+
+Dependency maintenance release. No new plugin features.
+
+### Changed
+
+- Updated `rustls` to 0.23.48 (#61), `deadpool-postgres` to 0.15.0 (#62),
+  `serde` to 1.0.230 (#63), and `tokio-postgres` to 0.7.19 (#65).
+- Updated the `rcgen` test dependency to 0.14.12 (#64).
+
 ## [1.2.2] - 2026-12-07
 
 Security release: updates `serde_json` to 1.0.157.
