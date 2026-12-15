@@ -9,6 +9,31 @@ release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-15
+
+### Fixed
+
+- Release pinned sessions even when the query queue is full (#96).
+- Keep data-modifying CTEs at the top level when a display limit would
+  otherwise wrap the query (#99).
+- Keep bullets in relation names and other plan attributes from creating
+  false Visual Explain nodes (#103).
+- Bind collated strings for row edits, including primary-key comparisons (#100).
+- Preserve `TIMESTAMPTZ` infinity, `TIMETZ` offset seconds, `BOX2D`
+  coordinates, and escaped full-text lexemes on unchanged saves (#101, #102,
+  #105, #106).
+- Preserve explicit sequence defaults instead of replacing them with `SERIAL`
+  (#98).
+- Distinguish ordinary index keys from expressions using their catalog
+  definitions (#104).
+- Drop an incompatible old default before converting a column whose default is
+  being replaced or cleared, and distinguish case-sensitive quoted types
+  (#107, #109).
+- Preserve view comments when an incompatible view must be replaced (#108).
+- Generate casts for the selected routine overload when the host supplies its
+  signature. The Run Routine dialog also needs the companion Tabularis host
+  change (TabularisDB/tabularis#1890; plugin issue #97).
+
 ## [2.0.0] - 2026-12-12
 
 ### Changed
