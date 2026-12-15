@@ -161,8 +161,13 @@ pub fn decode(ty: &Type, raw: &[u8]) -> DecodeResult {
         }
         Type::TIMESTAMPTZ => {
             need(raw, 8, "timestamptz")?;
-            // Always UTC on the wire.
-            Value::String(format!("{}Z", format_timestamp(be_i64(raw, 0))))
+            let micros = be_i64(raw, 0);
+            let mut timestamp = format_timestamp(micros);
+            // Finite wire values are UTC; the infinity literals have no zone.
+            if !matches!(micros, i64::MIN | i64::MAX) {
+                timestamp.push('Z');
+            }
+            Value::String(timestamp)
         }
         Type::INTERVAL => {
             need(raw, 16, "interval")?;
@@ -182,8 +187,9 @@ pub fn decode(ty: &Type, raw: &[u8]) -> DecodeResult {
         Type::TS_VECTOR => Value::String(decode_tsvector(raw)?),
         Type::TSQUERY => Value::String(decode_tsquery(raw)?),
         _ => match ty.name() {
-            // Spatial types arrive as EWKB; the text form is its hex.
-            "geometry" | "geography" | "box2d" => Value::String(hex(raw)),
+            // Geometry and geography arrive as EWKB; the text form is its hex.
+            "geometry" | "geography" => Value::String(hex(raw)),
+            "box2d" => Value::String(decode_box2d(raw)?),
             "vector" => Value::String(decode_vector(raw)?),
             _ => match std::str::from_utf8(raw) {
                 Ok(s) => Value::String(s.to_string()),
@@ -191,6 +197,19 @@ pub fn decode(ty: &Type, raw: &[u8]) -> DecodeResult {
             },
         },
     })
+}
+
+/// BOX2D binary: four big-endian f64s in min X, max X, min Y, max Y order.
+fn decode_box2d(raw: &[u8]) -> Result<String, String> {
+    need(raw, 32, "box2d")?;
+    let coord = |offset| f64::from_be_bytes(raw[offset..offset + 8].try_into().unwrap());
+    Ok(format!(
+        "BOX({} {},{} {})",
+        coord(0),
+        coord(16),
+        coord(8),
+        coord(24)
+    ))
 }
 
 /// pgvector binary: u16 dim, u16 unused, then `dim` big-endian f32.
@@ -216,6 +235,12 @@ fn take_cstr(buf: &mut &[u8]) -> Result<String, String> {
 
 const WEIGHTS: [char; 4] = ['D', 'C', 'B', 'A'];
 
+/// Quote for the full-text input grammar, not for SQL string literals.
+fn quote_lexeme(word: &str) -> String {
+    // Older CockroachDB TSQUERY parsers accept \' but not doubled quotes.
+    format!("'{}'", word.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
 /// `tsvector` binary: i32 count, then per lexeme `text\0`, u16 position
 /// count and u16 entries (top 2 bits weight, low 14 bits position).
 fn decode_tsvector(raw: &[u8]) -> Result<String, String> {
@@ -229,7 +254,7 @@ fn decode_tsvector(raw: &[u8]) -> Result<String, String> {
         let n = u16::from_be_bytes([buf[0], buf[1]]) as usize;
         buf = &buf[2..];
         need(buf, n * 2, "tsvector positions")?;
-        let mut item = format!("'{}'", word.replace('\'', "''"));
+        let mut item = quote_lexeme(&word);
         for i in 0..n {
             let v = u16::from_be_bytes([buf[i * 2], buf[i * 2 + 1]]);
             item.push(if i == 0 { ':' } else { ',' });
@@ -262,7 +287,7 @@ fn tsquery_node(buf: &mut &[u8], parent_level: u8) -> Result<String, String> {
             need(buf, 3, "tsquery operand")?;
             let (weight, prefix) = (buf[1], buf[2] == 1);
             *buf = &buf[3..];
-            let mut s = format!("'{}'", take_cstr(buf)?.replace('\'', "''"));
+            let mut s = quote_lexeme(&take_cstr(buf)?);
             let weights = weight & 0x0f;
             if prefix || weights != 0 {
                 s.push(':');
@@ -481,10 +506,11 @@ fn format_timestamp(micros: i64) -> String {
 fn format_offset(seconds: i64) -> String {
     let sign = if seconds < 0 { '-' } else { '+' };
     let s = seconds.abs();
-    if s % 3600 == 0 {
-        format!("{sign}{:02}:00", s / 3600)
+    let (hours, minutes, seconds) = (s / 3600, s / 60 % 60, s % 60);
+    if seconds == 0 {
+        format!("{sign}{hours:02}:{minutes:02}")
     } else {
-        format!("{sign}{:02}:{:02}", s / 3600, s / 60 % 60)
+        format!("{sign}{hours:02}:{minutes:02}:{seconds:02}")
     }
 }
 

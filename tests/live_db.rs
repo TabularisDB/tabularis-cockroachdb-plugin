@@ -1531,6 +1531,112 @@ fn crud_round_trip_with_a_big_int8_key_sent_as_a_string() {
 }
 
 #[test]
+fn collated_values_and_primary_keys_are_bound_as_text() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_collated_write";
+    fresh_table(
+        &mut p,
+        table,
+        r#"id VARCHAR(20) COLLATE "en-US" PRIMARY KEY, v STRING COLLATE en, plain STRING"#,
+    );
+    let r = p.call(
+        "insert_record",
+        json!({"table":table, "data":{"id":"a'b", "v":"Alice", "plain":"Plain"}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    for (col, value) in [("v", "Bob"), ("plain", "Updated")] {
+        let r = p.call(
+            "update_record",
+            json!({"table":table, "pk_map":{"id":"a'b"}, "col_name":col, "new_val":value}),
+        );
+        assert_eq!(r["result"], 1, "{r}");
+    }
+    assert_eq!(
+        rows_of(
+            &mut p,
+            &format!("SELECT id::STRING, v::STRING, plain FROM {table}")
+        ),
+        vec![json!(["a'b", "Bob", "Updated"])]
+    );
+    let r = p.call(
+        "delete_record",
+        json!({"table":table, "pk_map":{"id":"a'b"}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+}
+
+#[test]
+fn binary_values_round_trip_through_unchanged_row_edits() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_binary_value_edits";
+    fresh_table(
+        &mut p,
+        table,
+        "id INT PRIMARY KEY, tz TIMESTAMPTZ, t TIMETZ, b BOX2D, v TSVECTOR, q TSQUERY",
+    );
+    for (typ, column, literals) in [
+        (
+            "TIMESTAMPTZ",
+            "tz",
+            &["infinity", "-infinity", "2024-03-05T12:30:45.5Z"][..],
+        ),
+        (
+            "TIMETZ",
+            "t",
+            &[
+                "12:00:00+05:30:45",
+                "12:00:00-05:30:45",
+                "12:00:00+00:00",
+                "12:00:00+05:30",
+            ],
+        ),
+        ("BOX2D", "b", &["BOX(-5.25 -2.5,3.75 4.25)"]),
+        ("TSVECTOR", "v", &[r"'a\\b':1A,2 'c\'d':3B 'regular':4"]),
+        ("TSQUERY", "q", &[r"'a\\b':*AB & 'c\'d' | 'regular':D"]),
+    ] {
+        for (i, literal) in literals.iter().enumerate() {
+            let literal = format!("$test${literal}$test$::{typ}");
+            let row = &rows_of(
+                &mut p,
+                &format!(
+                    "UPSERT INTO {table} (id, {column}) VALUES ({i}, {literal}) RETURNING {column}"
+                ),
+            )[0];
+            assert!(row[0].is_string(), "{row}");
+            let r = p.call(
+                "update_record",
+                json!({"table":table,"pk_map":{"id":i},"col_name":column,"new_val":row[0]}),
+            );
+            assert_eq!(r["result"], 1, "{typ} {row}: {r}");
+            // BOX2D doesn't define equality, so compare its server text instead.
+            let comparison = if typ == "BOX2D" {
+                format!("{column}::STRING = ({literal})::STRING")
+            } else {
+                format!("{column} = {literal}")
+            };
+            assert_eq!(
+                rows_of(
+                    &mut p,
+                    &format!("SELECT {comparison} FROM {table} WHERE id = {i}")
+                ),
+                vec![json!([true])],
+                "{typ} {row}"
+            );
+        }
+    }
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT 'POINT(1 2)'::GEOMETRY, 'POINT(1 2)'::GEOGRAPHY"
+        ),
+        vec![json!([
+            "0101000000000000000000f03f0000000000000040",
+            "0101000020e6100000000000000000f03f0000000000000040"
+        ])]
+    );
+}
+
+#[test]
 fn updating_a_row_that_no_longer_exists_is_a_conflict_not_success() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_c2", "id INT8 PRIMARY KEY, name STRING");

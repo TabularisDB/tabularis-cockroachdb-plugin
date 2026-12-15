@@ -20,6 +20,7 @@ use tokio_postgres::types::{to_sql_checked, IsNull, ToSql, Type};
 
 use crate::error::PluginError;
 use crate::utils::blob::{decode_blob, resolve_blob_file_ref, DEFAULT_MAX_BLOB_SIZE};
+use crate::utils::identifiers::quote_identifier;
 
 pub type PgParam = Box<dyn ToSql + Sync + Send>;
 pub type TypedPgParam = (PgParam, Type);
@@ -122,6 +123,22 @@ fn kind_of(column_type: &str) -> Kind {
     }
 }
 
+/// SHOW COLUMNS spells collated strings e.g. `VARCHAR(20) COLLATE "en-US"`.
+/// COLLATE belongs on the parameter expression, not inside a cast target.
+fn column_collation(column_type: &str) -> Option<String> {
+    let (base, locale) = column_type.split_once(" COLLATE ")?;
+    if kind_of(base) != Kind::Text {
+        return None;
+    }
+    let locale = locale.trim();
+    Some(
+        match locale.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            Some(quoted) => quoted.replace("\"\"", "\""),
+            None => locale.to_string(),
+        },
+    )
+}
+
 /// A type name that is safe to put in `CAST($N AS <type>)`.
 fn safe_type(column_type: &str) -> Result<String, PluginError> {
     let t = column_type.trim();
@@ -220,6 +237,18 @@ pub fn bind_value(value: Value, idx: usize, opts: &BindOptions) -> Result<BoundV
             text,
             enum_type_checked(enum_type)?,
         ));
+    }
+
+    if let Some(locale) = opts.column_type.and_then(column_collation) {
+        let text = match value {
+            Value::String(s) => s,
+            Value::Bool(_) | Value::Number(_) => value.to_string(),
+            _ => return Err(err("collated string value must be scalar")),
+        };
+        return Ok(BoundValue {
+            sql: format!("(${idx} COLLATE {})", quote_identifier(&locale, '"')),
+            param: Some((Box::new(text), Type::TEXT)),
+        });
     }
 
     match value {

@@ -106,6 +106,32 @@ fn tsquery_decodes_all_weight_bits_and_the_prefix_flag() {
 }
 
 #[test]
+fn full_text_wire_lexemes_escape_backslashes_and_apostrophes() {
+    let word = b"a\\b'c\0";
+    let mut vector = 1i32.to_be_bytes().to_vec();
+    vector.extend(word);
+    vector.extend([0, 2, 0xc0, 1, 0, 2]); // 1A and 2D
+    assert_eq!(
+        decode(&Type::TS_VECTOR, &vector).unwrap(),
+        r"'a\\b\'c':1A,2"
+    );
+    let mut query = vec![0, 0, 0, 1, 1, 12, 1];
+    query.extend(word);
+    assert_eq!(decode(&Type::TSQUERY, &query).unwrap(), r"'a\\b\'c':*AB");
+}
+
+#[test]
+fn box2d_decodes_coordinates_in_corner_order() {
+    let ty = Type::new("box2d".into(), 99_997, Kind::Simple, "public".into());
+    let raw: Vec<u8> = [-5.25f64, 3.75, -2.5, 4.25]
+        .into_iter()
+        .flat_map(f64::to_be_bytes)
+        .collect();
+    assert_eq!(decode(&ty, &raw).unwrap(), "BOX(-5.25 -2.5,3.75 4.25)");
+    assert!(decode(&ty, &raw[..31]).is_err());
+}
+
+#[test]
 fn text_and_json() {
     assert_eq!(
         decode(&Type::TEXT, "héllo".as_bytes()).unwrap(),
@@ -163,6 +189,29 @@ fn dates_and_timestamps_are_iso() {
         decode(&Type::TIMESTAMP, &(-1i64).to_be_bytes()).unwrap(),
         json!("1999-12-31T23:59:59.999999")
     );
+}
+
+#[test]
+fn timestamptz_infinity_has_no_zone_suffix() {
+    for (micros, expected) in [(i64::MAX, "infinity"), (i64::MIN, "-infinity")] {
+        assert_eq!(
+            decode(&Type::TIMESTAMPTZ, &micros.to_be_bytes()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn timetz_formats_offsets_with_optional_seconds() {
+    for (seconds, expected) in [
+        (19_845, "+05:30:45"),
+        (-19_845, "-05:30:45"),
+        (-45, "-00:00:45"),
+        (19_800, "+05:30"),
+        (0, "+00:00"),
+    ] {
+        assert_eq!(format_offset(seconds), expected);
+    }
 }
 
 #[test]
