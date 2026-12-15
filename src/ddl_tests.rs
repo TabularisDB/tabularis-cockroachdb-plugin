@@ -229,6 +229,20 @@ fn create_table_turns_auto_increment_integers_into_serials_of_the_right_width() 
 }
 
 #[test]
+fn explicit_sequence_default_takes_precedence_over_serial() {
+    for ty in ["INT8", "SERIAL"] {
+        let mut id = pk(col("id", ty));
+        id.is_auto_increment = true;
+        id.default_value = Some("nextval('s.sequence')".into());
+        let sql = build_create_table("s", "t", &[id]).unwrap();
+        assert!(
+            sql[0].contains("\"id\" INT8 NOT NULL DEFAULT nextval('s.sequence')"),
+            "{sql:?}"
+        );
+    }
+}
+
+#[test]
 fn an_auto_generated_non_integer_keeps_its_declared_default() {
     // get_columns reports a gen_random_uuid() column as auto-increment; that must not become a serial.
     let mut id = pk(col("id", "UUID"));

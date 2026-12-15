@@ -274,13 +274,24 @@ fn same_family(a: &str, b: &str) -> bool {
 /// default and nullability. A primary key column is always `NOT NULL`.
 fn column_definition(col: &ColumnDef) -> Result<String, PluginError> {
     require_name(&col.name, "a column name")?;
-    let ty = check_type(&col.data_type)?;
+    let checked_type = check_type(&col.data_type)?;
+    let ty = if col.default_value.is_some() {
+        // A supplied SERIAL spelling must not generate a second default either.
+        match checked_type.to_ascii_uppercase().as_str() {
+            "SMALLSERIAL" | "SERIAL2" => "INT2",
+            "SERIAL4" => "INT4",
+            "SERIAL" | "SERIAL8" | "BIGSERIAL" => "INT8",
+            _ => &checked_type,
+        }
+    } else {
+        &checked_type
+    };
     let serial = if col.is_auto_increment && col.default_value.is_none() {
-        serial_type(&ty)
+        serial_type(ty)
     } else {
         None
     };
-    let mut def = format!("{} {}", quote_ident(&col.name), serial.unwrap_or(&ty));
+    let mut def = format!("{} {}", quote_ident(&col.name), serial.unwrap_or(ty));
     if serial.is_none() {
         if !col.is_nullable || col.is_pk {
             def.push_str(" NOT NULL");
