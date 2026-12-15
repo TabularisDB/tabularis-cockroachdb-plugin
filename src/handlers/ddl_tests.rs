@@ -1,4 +1,4 @@
-//! Live check of the one behavior of `run_in_transaction` that is not visible
+//! Live check of the behavior of `replace_view_in_transaction` not visible
 //! through the RPC surface: when a later statement fails, an earlier one is
 //! rolled back. (A definition that fails to compile is caught by the first
 //! `CREATE OR REPLACE VIEW`, before the drop-and-create path is taken, so only a
@@ -33,13 +33,11 @@ fn a_failure_after_the_drop_brings_the_old_view_back() {
         drop(setup);
 
         // The DROP succeeds, the second statement fails: the view must survive.
-        let client = entry.pool.get().await.unwrap();
-        let failed = run_in_transaction(
-            &client,
-            &[
-                "DROP VIEW live_tx_v".to_string(),
-                "SELECT * FROM live_tx_no_such_table".to_string(),
-            ],
+        let mut client = entry.pool.get().await.unwrap();
+        let failed = replace_view_in_transaction(
+            &mut client,
+            "DROP VIEW live_tx_v",
+            "SELECT * FROM live_tx_no_such_table",
         )
         .await;
         assert!(failed.is_err());
@@ -56,13 +54,11 @@ fn a_failure_after_the_drop_brings_the_old_view_back() {
         assert!(format!("{status:?}").contains("NoTxn"), "{status:?}");
 
         // The same statements that succeed are applied together.
-        let client = entry.pool.get().await.unwrap();
-        run_in_transaction(
-            &client,
-            &[
-                "DROP VIEW live_tx_v".to_string(),
-                "CREATE VIEW live_tx_v AS SELECT name FROM live_tx_t".to_string(),
-            ],
+        let mut client = entry.pool.get().await.unwrap();
+        replace_view_in_transaction(
+            &mut client,
+            "DROP VIEW live_tx_v",
+            "CREATE VIEW live_tx_v AS SELECT name FROM live_tx_t",
         )
         .await
         .unwrap();

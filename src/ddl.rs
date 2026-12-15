@@ -177,7 +177,7 @@ fn require_name(value: &str, what: &str) -> Result<(), PluginError> {
     }
 }
 
-fn quote_literal(text: &str) -> String {
+pub(crate) fn quote_literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
@@ -275,7 +275,7 @@ fn same_family(a: &str, b: &str) -> bool {
 fn column_definition(col: &ColumnDef) -> Result<String, PluginError> {
     require_name(&col.name, "a column name")?;
     let ty = check_type(&col.data_type)?;
-    let serial = if col.is_auto_increment {
+    let serial = if col.is_auto_increment && col.default_value.is_none() {
         serial_type(&ty)
     } else {
         None
@@ -405,8 +405,34 @@ fn normalized(t: &str) -> String {
         .to_ascii_uppercase()
 }
 
-/// One statement per change: rename, type, nullability, default, comment. Fails
-/// with "No changes detected" when old and new are the same.
+/// Compare SQL type tokens without folding or collapsing text inside quotes.
+fn same_type(a: &str, b: &str) -> bool {
+    let (left, right) = (scan(a), scan(b));
+    left.complete
+        && right.complete
+        && left.tokens.len() == right.tokens.len()
+        && left.tokens.iter().zip(&right.tokens).all(|(l, r)| {
+            l.kind == r.kind
+                && (matches!(l.kind, Kind::Word(_)) || a[l.start..l.end] == b[r.start..r.end])
+        })
+}
+
+/// Quoted or qualified names can refer to user-defined types. In particular,
+/// CockroachDB converts between enum types via their string labels, not a
+/// direct cast. This check applies only to scalar names, not type expressions.
+fn named_type(t: &str) -> bool {
+    let scanned = scan(t);
+    scanned.complete
+        && scanned.tokens.iter().all(|token| match token.kind {
+            Kind::Word(_) | Kind::Quoted => true,
+            Kind::Other => &t[token.start..token.end] == ".",
+            _ => false,
+        })
+        && (t.contains('"') || t.contains('.'))
+}
+
+/// Statements for rename, type, nullability, default and comment changes.
+/// Fails with "No changes detected" when old and new are the same.
 pub fn build_alter_column(
     schema: &str,
     table: &str,
@@ -432,18 +458,33 @@ pub fn build_alter_column(
         ));
     }
 
-    if normalized(&old.data_type) != normalized(&new.data_type) {
+    let default_changed = old.default_value != new.default_value;
+    let mut dropped_default = false;
+    if !same_type(&old.data_type, &new.data_type) {
         let new_type = check_type(&new.data_type)?;
-        let (old_base, new_base) = (base_type(&old.data_type), base_type(&new_type));
+        let compatible = !old.data_type.contains('"')
+            && !new_type.contains('"')
+            && same_family(&base_type(&old.data_type), &base_type(&new_type));
         let alter = format!("ALTER TABLE {target} ALTER COLUMN {col} TYPE {new_type}");
-        if same_family(&old_base, &new_base) {
+        if compatible {
             out.push(alter);
         } else {
-            // The data is converted, so the cast is explicit. On v24.3 a conversion that
-            // rewrites data also needs a session setting; it cannot be emitted as its own
-            // statement because the host runs each statement on its own connection.
+            // USING converts stored values, not the default. Don't try to cast a
+            // default that the edit is already replacing or removing.
+            if default_changed && old.default_value.is_some() {
+                out.push(format!(
+                    "-- Run these statements in order. If the conversion fails after this step, the old default stays dropped; restore it before retrying.\nALTER TABLE {target} ALTER COLUMN {col} DROP DEFAULT"
+                ));
+                dropped_default = true;
+            }
+            let via_string = if named_type(&old.data_type) && named_type(&new_type) {
+                "::STRING"
+            } else {
+                ""
+            };
+            // CockroachDB v24.3 needs an opt-in on the same connection for rewrites.
             out.push(format!(
-                "-- Converts the column's data. On CockroachDB v24.3 this needs `SET enable_experimental_alter_column_type_general = true` in the same session; run both together as one script.\n{alter} USING {col}::{new_type}"
+                "-- Converts the column's data. On CockroachDB v24.3 this needs `SET enable_experimental_alter_column_type_general = true` in the same session; run both together as one script.\n{alter} USING {col}{via_string}::{new_type}"
             ));
         }
     }
@@ -457,7 +498,7 @@ pub fn build_alter_column(
         out.push(format!("ALTER TABLE {target} ALTER COLUMN {col} {action}"));
     }
 
-    if old.default_value != new.default_value {
+    if default_changed && !(dropped_default && new.default_value.is_none()) {
         out.push(match &new.default_value {
             Some(d) => format!(
                 "ALTER TABLE {target} ALTER COLUMN {col} SET DEFAULT {}",

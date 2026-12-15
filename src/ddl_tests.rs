@@ -394,6 +394,33 @@ fn alter_column_with_no_change_is_reported() {
 }
 
 #[test]
+fn alter_column_respects_quoted_type_identifier_contents() {
+    let old = col("v", r#"app."Mood""#);
+    let new = col("v", r#"APP . "mood""#);
+    let sql = build_alter_column("s", "t", &old, &new).unwrap();
+    assert!(
+        sql[0].contains(r#"USING "v"::STRING::APP . "mood""#),
+        "{sql:?}"
+    );
+    assert_eq!(
+        err(build_alter_column(
+            "s",
+            "t",
+            &old,
+            &col("v", r#"APP . "Mood""#)
+        )),
+        "No changes detected"
+    );
+    assert!(build_alter_column(
+        "s",
+        "t",
+        &col("v", r#""two  spaces""#),
+        &col("v", r#""two spaces""#)
+    )
+    .is_ok());
+}
+
+#[test]
 fn compatible_type_changes_need_no_using() {
     for (from, to) in [
         ("VARCHAR(50)", "VARCHAR(100)"),

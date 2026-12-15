@@ -684,13 +684,37 @@ pub async fn build_routine_call_sql(id: Value, params: &Value) -> Value {
         id,
         async {
             let name = routine_name_param(params)?;
-            let schema = schema_or_default(params)?;
-            Ok(Value::String(intro::call_routine_sql(
-                routine_kind_param(params),
-                &schema,
-                name,
-                &call_args_param(params),
-            )))
+            let args = call_args_param(params);
+            let requested_kind = routine_kind_param(params);
+            let Some(identity) = identity_args_param(params) else {
+                // Older hosts didn't send a signature. Keep their text-only behavior.
+                let schema = schema_or_default(params)?;
+                return Ok(Value::String(intro::call_routine_sql(
+                    requested_kind,
+                    &schema,
+                    name,
+                    &args,
+                )));
+            };
+            let c = ctx(params).await?;
+            let (oid, kind) = find_routine(&c, name, Some(identity)).await?;
+            if kind != requested_kind {
+                return Err(PluginError::invalid_params(
+                    "selected routine has a different kind",
+                ));
+            }
+            let rows = c
+                .client
+                .query(intro::ROUTINE_CALL_TYPES_SQL, &[&oid])
+                .await?;
+            let signature: Vec<_> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+            intro::typed_routine_call_sql(&kind, &c.schema, name, &args, &signature)
+                .map(Value::String)
+                .ok_or_else(|| {
+                    PluginError::invalid_params(
+                        "argument count does not match the selected routine",
+                    )
+                })
         }
         .await,
     )

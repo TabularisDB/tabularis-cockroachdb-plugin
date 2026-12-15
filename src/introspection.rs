@@ -347,6 +347,22 @@ pub const ROUTINE_PARAMS_SQL: &str = "\
     WHERE specific_schema = $1 AND specific_name = $2 \
     ORDER BY ordinal_position";
 
+/// Cast targets for a selected routine, in call order. `format_type` handles
+/// built-ins; user types (including array elements) are schema-qualified so
+/// generated SQL doesn't rely on the editor's search path.
+pub const ROUTINE_CALL_TYPES_SQL: &str = "\
+    SELECT COALESCE(p.proargmodes[a.pos], 'i')::STRING, \
+           CASE WHEN n.nspname = 'pg_catalog' THEN pg_catalog.format_type(t.oid, NULL) \
+                WHEN e.oid IS NOT NULL THEN pg_catalog.quote_ident(en.nspname) || '.' || pg_catalog.quote_ident(e.typname) || '[]' \
+                ELSE pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(t.typname) END::STRING \
+    FROM pg_catalog.pg_proc p \
+    CROSS JOIN LATERAL unnest(COALESCE(p.proallargtypes, p.proargtypes::OID[])) WITH ORDINALITY AS a(id, pos) \
+    JOIN pg_catalog.pg_type t ON t.oid = a.id \
+    JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace \
+    LEFT JOIN pg_catalog.pg_type e ON e.oid = t.typelem \
+    LEFT JOIN pg_catalog.pg_namespace en ON en.oid = e.typnamespace \
+    WHERE p.oid = $1::INT8::OID ORDER BY a.pos";
+
 pub fn routine_type(prokind: &str) -> &'static str {
     if prokind == "p" {
         "PROCEDURE"
@@ -494,8 +510,41 @@ pub fn call_routine_sql(prokind: &str, schema: &str, name: &str, args: &[CallArg
                 Some(call_arg_literal(a))
             }
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
+    render_routine_call(prokind, schema, name, &list)
+}
+
+/// Generate a typed call using catalog types and parameter modes rather than
+/// trusting the UI to describe each SQL cast target or place OUT placeholders.
+pub fn typed_routine_call_sql(
+    prokind: &str,
+    schema: &str,
+    name: &str,
+    args: &[CallArg],
+    signature: &[(String, String)],
+) -> Option<String> {
+    let mut inputs = args
+        .iter()
+        .filter(|arg| !arg.mode.eq_ignore_ascii_case("OUT"));
+    let mut list = Vec::new();
+    for (mode, ty) in signature {
+        if mode == "o" {
+            if prokind == "p" {
+                list.push("NULL".to_string());
+            }
+        } else {
+            let literal = call_arg_literal(inputs.next()?);
+            list.push(format!("CAST({literal} AS {ty})"));
+        }
+    }
+    inputs
+        .next()
+        .is_none()
+        .then(|| render_routine_call(prokind, schema, name, &list))
+}
+
+fn render_routine_call(prokind: &str, schema: &str, name: &str, arguments: &[String]) -> String {
+    let list = arguments.join(", ");
     let target = qualified(schema, name);
     if prokind == "p" {
         format!("CALL {target}({list});")
@@ -542,11 +591,6 @@ pub fn is_primary_index(index_name: &str, pk_constraint: Option<&str>) -> bool {
     }
 }
 
-/// Hidden computed column behind an expression index.
-fn is_expression_column(column: &str) -> bool {
-    column.starts_with("crdb_internal_idx_expr")
-}
-
 /// Shape `SHOW INDEXES` rows the way the host expects: **one entry per key
 /// column** (`name`, `column_name`, `seq_in_index`, `is_unique`, `is_primary`,
 /// `is_expression`); the host groups them by `name`. A response with a
@@ -563,8 +607,13 @@ pub fn index_entries(mut rows: Vec<IndexRow>, pk_constraint: Option<&str>) -> Ve
         if r.implicit || r.storing {
             continue;
         }
-        let is_expression = is_expression_column(&r.column);
-        let column_name = if is_expression && !r.definition.is_empty() {
+        // SHOW INDEXES returns a bare column's exact name in `definition`,
+        // even when the identifier needs quoting in SQL. Expression keys
+        // instead have a parenthesized definition unlike their column name.
+        let is_expression = r.definition != r.column
+            && r.definition.starts_with('(')
+            && r.definition.ends_with(')');
+        let column_name = if is_expression {
             r.definition.clone()
         } else {
             r.column.clone()

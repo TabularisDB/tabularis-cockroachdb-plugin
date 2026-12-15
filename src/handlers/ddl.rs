@@ -230,17 +230,72 @@ async fn run_statement(client: &Object, sql: &str) -> Result<(), QueryError> {
     }
 }
 
-/// Run `statements` in one explicit transaction. On failure the transaction is
-/// rolled back (best effort; [`finish`] makes sure the connection is clean).
-async fn run_in_transaction(client: &Object, statements: &[String]) -> Result<(), QueryError> {
-    let script = format!("BEGIN; {}; COMMIT", statements.join("; "));
-    match client.batch_execute(&script).await {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = client.batch_execute("ROLLBACK").await;
-            Err(e.into())
+async fn replace_view_in_transaction(
+    client: &mut Object,
+    drop: &str,
+    replacement: &str,
+) -> Result<(), QueryError> {
+    let txn = client.transaction().await?;
+    // New releases can commit before DDL by default, even after BEGIN.
+    txn.batch_execute("SET LOCAL autocommit_before_ddl = off")
+        .await?;
+    txn.batch_execute(drop).await?;
+    txn.batch_execute(replacement).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+async fn recreate_view(
+    client: &mut Object,
+    schema: &str,
+    view: &str,
+    definition: &str,
+    drop: &str,
+    create: &str,
+) -> Result<(), QueryError> {
+    use crate::introspection::{qualified, quote_ident};
+    let target = qualified(schema, view);
+    let row = client.query_one(
+        "SELECT pg_catalog.obj_description($1::STRING::REGCLASS::OID, 'pg_class'), gen_random_uuid()::STRING",
+        &[&target],
+    ).await?;
+    let Some(comment) = row.get::<_, Option<String>>(0) else {
+        return replace_view_in_transaction(client, drop, create).await;
+    };
+
+    // COMMENT ON VIEW only works in an implicit transaction. Comment a
+    // staging view first, then atomically drop the old view and rename the
+    // staging view. Neither a comment failure nor a failed swap replaces it.
+    let suffix: String = row.get(1);
+    let stage = format!("tabularis_view_{suffix}");
+    let staging = qualified(schema, &stage);
+    let stage_sql = ddl::build_create_view(schema, &stage, definition).map_err(|e| QueryError {
+        message: e.message,
+        sqlstate: None,
+    })?;
+    run_statement(client, &stage_sql).await?;
+    let comment_sql = format!(
+        "COMMENT ON VIEW {staging} IS {}",
+        ddl::quote_literal(&comment)
+    );
+    let outcome = match run_statement(client, &comment_sql).await {
+        Ok(()) => {
+            let rename = format!("ALTER VIEW {staging} RENAME TO {}", quote_ident(view));
+            replace_view_in_transaction(client, drop, &rename).await
         }
+        Err(e) => Err(e),
+    };
+    if let Err(mut error) = outcome {
+        if let Err(cleanup) = run_statement(client, &format!("DROP VIEW IF EXISTS {staging}")).await
+        {
+            error.message.push_str(&format!(
+                "\nCannot remove staging view {staging}: {}",
+                cleanup.message
+            ));
+        }
+        return Err(error);
     }
+    Ok(())
 }
 
 /// Point the connection at `schema` for statements that contain user SQL: a
@@ -347,7 +402,7 @@ pub async fn alter_view(id: Value, params: &Value) -> Value {
 async fn alter_view_inner(params: &Value) -> Result<Value, PluginError> {
     let view = text(params, &["view_name", "name"])?;
     let definition = text(params, &["definition"])?;
-    let (client, schema) = checkout(&connection(params), params).await?;
+    let (mut client, schema) = checkout(&connection(params), params).await?;
     let replace = ddl::build_replace_view(&schema, view, definition)?;
     let drop = ddl::build_drop_view(&schema, view)?;
     let create = ddl::build_create_view(&schema, view, definition)?;
@@ -356,7 +411,7 @@ async fn alter_view_inner(params: &Value) -> Result<Value, PluginError> {
         Err(e) => Err(e),
         Ok(()) => match run_statement(&client, &replace).await {
             Err(e) if e.sqlstate.as_deref() == Some(ddl::VIEW_REPLACE_INCOMPATIBLE) => {
-                run_in_transaction(&client, &[drop, create]).await
+                recreate_view(&mut client, &schema, view, definition, &drop, &create).await
             }
             other => other,
         },

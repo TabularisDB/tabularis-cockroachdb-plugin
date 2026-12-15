@@ -140,8 +140,9 @@ These gaps are known and tracked in
   runs each generated statement separately, which is why the setting is explained
   in a comment and not emitted.
 - **Replacing a view whose columns change** (not just appending one) drops and
-  recreates it, and the view is invisible for about 70 ms meanwhile. A view that
-  other views depend on cannot be replaced, and an index that backs a referenced
+  recreates it; it can be briefly unavailable. If the view has a comment, the
+  replacement is staged and commented before the swap. A view that other views
+  depend on cannot be replaced, and an index that backs a referenced
   `UNIQUE` constraint is not dropped: the error says so, and the exact
   `... CASCADE` statement is given for the SQL editor.
 - **Triggers follow what CockroachDB supports.** There are no column lists

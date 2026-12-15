@@ -235,9 +235,10 @@ COMMENT ON INDEX <schema>.<table>@<index> IS '<text>'
 COMMENT ON CONSTRAINT <constraint> ON <schema>.<table> IS '<text>'
 ```
 
-`IS NULL` removes a comment. There is **no `COMMENT ON VIEW`** or
-`COMMENT ON MATERIALIZED VIEW`: return no statement for those, and hide the
-comment action for views.
+`IS NULL` removes a comment. On releases that support `COMMENT ON VIEW`,
+replacing an incompatible commented view stages and comments the replacement
+before swapping it into place. CockroachDB requires `COMMENT ON VIEW` to run
+outside that swap transaction. The plugin does not offer a view comment editor.
 
 ## Renames and drops
 
@@ -296,8 +297,11 @@ CREATE MATERIALIZED VIEW <schema>.<view> AS <select>
   `DECIMAL(10,2)` argument, and an enum type is not found outside the search
   path. Names, modes, modifiers and qualified types are accepted verbatim on
   v24.3 and later. Never `CASCADE`.
-- `build_routine_call_sql`: text only. A function is `SELECT * FROM
-  <schema>.<name>(...)`, a procedure `CALL <schema>.<name>(...);`. `OUT`
-  parameters are skipped. A value marked raw is trusted only when it is a
-  number, a boolean or `NULL`; anything else is quoted as text.
+- `build_routine_call_sql`: returns SQL without running it. A function uses
+  `SELECT * FROM <schema>.<name>(...)`, a procedure uses `CALL`. Function
+  `OUT` parameters are skipped; procedures receive `NULL` placeholders.
+  When `identity_args` is provided, the plugin resolves the selected overload
+  in the catalog and casts inputs to that signature's types. Older hosts
+  without a signature get an untyped call. Only numbers, booleans and `NULL`
+  are accepted as raw values; anything else is quoted as text.
 - `routine_management` is `true` in the manifest.

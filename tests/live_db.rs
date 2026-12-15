@@ -242,6 +242,26 @@ fn tables_use_requested_schema_and_real_comments_only() {
 }
 
 #[test]
+fn index_expression_flags_follow_definitions_not_internal_name_prefixes() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_expression_lookalike";
+    fresh_table(&mut p, table, "id INT PRIMARY KEY, crdb_internal_idx_expr_user STRING, INDEX plain_idx(crdb_internal_idx_expr_user), INDEX expr_idx(lower(crdb_internal_idx_expr_user))");
+    let r = p.call("get_indexes", json!({"table":table}));
+    let indexes = r["result"].as_array().unwrap();
+    let key = |name| indexes.iter().find(|idx| idx["name"] == name).unwrap();
+    assert_eq!(key("plain_idx")["is_expression"], false);
+    assert_eq!(
+        key("plain_idx")["column_name"],
+        "crdb_internal_idx_expr_user"
+    );
+    assert_eq!(key("expr_idx")["is_expression"], true);
+    assert_eq!(
+        key("expr_idx")["column_name"],
+        "(lower(crdb_internal_idx_expr_user))"
+    );
+}
+
+#[test]
 fn primary_keys_do_not_leak_across_tables() {
     let pk = |t: &str, col: &str| {
         let r = call("get_columns", json!({"table": t})).unwrap();
@@ -2393,6 +2413,32 @@ fn serial_and_composite_keys_and_the_no_key_warning() {
 }
 
 #[test]
+fn creating_a_table_from_metadata_keeps_its_sequence_default() {
+    let Some(mut p) = Plugin::start() else { return };
+    drop_tables(&mut p, &["live_seq_source", "live_seq_copy"]);
+    for sql in ["DROP SEQUENCE IF EXISTS live_shared_seq", "CREATE SEQUENCE live_shared_seq START 100 INCREMENT 10", "CREATE TABLE live_seq_source (id INT8 PRIMARY KEY DEFAULT nextval('public.live_shared_seq'))"] {
+        let r = p.query(sql);
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let cols = p.call("get_columns", json!({"table":"live_seq_source"}));
+    assert_eq!(cols["result"][0]["is_auto_increment"], true, "{cols}");
+    let reply = p.call(
+        "get_create_table_sql",
+        json!({"table_name":"live_seq_copy", "columns":cols["result"]}),
+    );
+    run_statements(&mut p, &reply);
+    for (table, id) in [("live_seq_source", 100), ("live_seq_copy", 110)] {
+        assert_eq!(
+            rows_of(
+                &mut p,
+                &format!("INSERT INTO {table} DEFAULT VALUES RETURNING id")
+            ),
+            vec![json!([id])]
+        );
+    }
+}
+
+#[test]
 fn added_columns_arrive_with_their_type_default_and_comment() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_d3", "id INT8 PRIMARY KEY");
@@ -2610,6 +2656,96 @@ fn converting_a_column_needs_using_and_on_v24_3_the_experimental_setting() {
 }
 
 #[test]
+fn type_conversion_drops_a_replaced_or_removed_default_first() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_retype_default";
+    fresh_table(
+        &mut p,
+        table,
+        "id INT PRIMARY KEY, v STRING DEFAULT '5', w STRING DEFAULT '5'",
+    );
+    assert!(p
+        .query("INSERT INTO live_retype_default VALUES (1, '7', '8')")
+        .get("error")
+        .is_none());
+    let old = major_version(&mut p) < 25;
+    for (name, default) in [("v", Some("6")), ("w", None)] {
+        let reply = p.call("get_alter_column_sql", json!({"table":table, "old_column":{"name":name,"data_type":"STRING","default_value":"'5'"}, "new_column":{"name":name,"data_type":"INT8","default_value":default}}));
+        let mut sql: Vec<_> = reply["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect();
+        assert!(sql[0].contains("DROP DEFAULT"), "{reply}");
+        if old {
+            sql.insert(
+                0,
+                "SET enable_experimental_alter_column_type_general = true",
+            );
+        }
+        let batch = p.call("execute_query_batch", json!({"queries":sql}));
+        assert!(
+            batch["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["error"].is_null()),
+            "{batch}"
+        );
+    }
+    assert!(p
+        .query("INSERT INTO live_retype_default (id) VALUES (2)")
+        .get("error")
+        .is_none());
+    assert_eq!(
+        rows_of(&mut p, "SELECT v, w FROM live_retype_default ORDER BY id"),
+        vec![json!([7, 8]), json!([6, null])]
+    );
+}
+
+#[test]
+fn type_conversion_distinguishes_case_sensitive_enums() {
+    let Some(mut p) = Plugin::start() else { return };
+    let schema = "live_quoted_retype";
+    for sql in [
+        r#"DROP SCHEMA IF EXISTS live_quoted_retype CASCADE"#,
+        r#"CREATE SCHEMA live_quoted_retype"#,
+        r#"CREATE TYPE live_quoted_retype."Mood" AS ENUM ('ok')"#,
+        r#"CREATE TYPE live_quoted_retype."mood" AS ENUM ('ok')"#,
+        r#"CREATE TABLE live_quoted_retype.t (id INT PRIMARY KEY, v live_quoted_retype."Mood")"#,
+        "INSERT INTO live_quoted_retype.t VALUES (1,'ok')",
+    ] {
+        let r = p.query(sql);
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let reply = p.call("get_alter_column_sql", json!({"schema":schema,"table":"t", "old_column":{"name":"v","data_type":r#"live_quoted_retype."Mood""#}, "new_column":{"name":"v","data_type":r#"live_quoted_retype."mood""#}}));
+    let mut sql = vec![reply["result"][0].as_str().unwrap()];
+    if major_version(&mut p) < 25 {
+        sql.insert(
+            0,
+            "SET enable_experimental_alter_column_type_general = true",
+        );
+    }
+    let batch = p.call("execute_query_batch", json!({"queries":sql}));
+    assert!(
+        batch["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["error"].is_null()),
+        "{batch}"
+    );
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT v::STRING, pg_typeof(v)::STRING IN ('mood', 'live_quoted_retype.mood') FROM live_quoted_retype.t"
+        ),
+        vec![json!(["ok", true])]
+    );
+}
+
+#[test]
 fn an_index_name_used_by_two_tables_drops_only_the_named_one() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_d8a", "id INT8 PRIMARY KEY, c STRING");
@@ -2763,6 +2899,46 @@ fn views_can_be_created_replaced_and_dropped() {
         .get("error")
         .is_none());
     p.query("DROP TABLE live_v0");
+}
+
+#[test]
+fn recreating_an_incompatible_view_preserves_its_comment() {
+    let Some(mut p) = Plugin::start() else { return };
+    let view = "Live Commented View";
+    for sql in [
+        "DROP VIEW IF EXISTS live_comment_dependent",
+        r#"DROP VIEW IF EXISTS "Live Commented View""#,
+        r#"CREATE VIEW "Live Commented View" AS SELECT 1 AS a, 2 AS b"#,
+    ] {
+        let r = p.query(sql);
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let comment = r"it's quoted; a \ slash";
+    let r = p.query(r#"COMMENT ON VIEW "Live Commented View" IS $$it's quoted; a \ slash$$"#);
+    if r.get("error").is_some() {
+        assert!(major_version(&mut p) < 26, "{r}");
+        return; // The uncommented fallback is covered on these releases too.
+    }
+    let r = p.call(
+        "alter_view",
+        json!({"view_name":view,"definition":"SELECT 6 AS a"}),
+    );
+    assert!(r.get("error").is_none(), "{r}");
+    let read = r#"SELECT a, obj_description('public."Live Commented View"'::REGCLASS::OID, 'pg_class') FROM "Live Commented View""#;
+    assert_eq!(rows_of(&mut p, read), vec![json!([6, comment])]);
+
+    // A failed swap cleans up the staging view and leaves the original intact.
+    let r = p.query(r#"CREATE VIEW live_comment_dependent AS SELECT a FROM "Live Commented View""#);
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.call(
+        "alter_view",
+        json!({"view_name":view,"definition":"SELECT 'new' AS a"}),
+    );
+    assert!(r.get("error").is_some(), "{r}");
+    assert_eq!(rows_of(&mut p, read), vec![json!([6, comment])]);
+    assert_eq!(rows_of(&mut p, "SELECT count(*) FROM information_schema.views WHERE left(table_name, 15) = 'tabularis_view_'"), vec![json!([0])]);
+    p.query("DROP VIEW live_comment_dependent");
+    p.query(r#"DROP VIEW "Live Commented View""#);
 }
 
 #[test]
@@ -3170,6 +3346,44 @@ fn routine_names(name: &str) -> Vec<String> {
 }
 
 #[test]
+fn typed_routine_calls_invoke_the_selected_overload() {
+    if live_node().is_none() {
+        return;
+    }
+    seed();
+    run_sql(&format!(
+        r#"CREATE TYPE {SCHEMA}."Run Mood" AS ENUM ('it''s fine')"#
+    ));
+    for (name, ty, result) in [
+        ("fn_typed_number", "INT8", 101),
+        ("fn_typed_number", "DECIMAL", 202),
+        ("fn_typed_literal", "STRING", 303),
+        ("fn_typed_literal", r#""Run Mood""#, 404),
+    ] {
+        let ty = if result == 404 {
+            format!("{SCHEMA}.{ty}")
+        } else {
+            ty.into()
+        };
+        run_sql(&format!("CREATE FUNCTION {SCHEMA}.{name}(x {ty}) RETURNS INT LANGUAGE SQL AS $$ SELECT {result} $$"));
+    }
+    for (name, ty, expected, literal, raw) in [
+        ("fn_typed_number", "int8", 101, "1", true),
+        ("fn_typed_number", "numeric", 202, "1", true),
+        ("fn_typed_literal", "text", 303, "it's fine", false),
+        ("fn_typed_literal", "Run Mood", 404, "it's fine", false),
+    ] {
+        let identity = routine_names(name)
+            .into_iter()
+            .find(|id| id.contains(ty))
+            .unwrap();
+        let sql = call("build_routine_call_sql", json!({"routine_name":name,"identity_args":identity,"args":[{"value":literal,"is_raw":raw}]})).unwrap();
+        let r = run_sql(sql.as_str().unwrap());
+        assert_eq!(r["rows"], json!([[expected]]), "{sql} -> {r}");
+    }
+}
+
+#[test]
 fn routine_call_sql_runs_a_function_and_a_procedure() {
     let Some(sql) = call(
         "build_routine_call_sql",
@@ -3284,11 +3498,15 @@ fn generated_procedure_call_supplies_out_placeholders_in_order() {
     }
     seed();
     run_sql(&format!("CREATE PROCEDURE {SCHEMA}.pr_out(IN a INT, OUT b INT, INOUT c INT) LANGUAGE SQL AS $$ SELECT a + 1, c + 2 $$"));
-    let sql = call("build_routine_call_sql", json!({"routine_name":"pr_out", "routine_type":"PROCEDURE", "args":[
-        {"mode":"IN", "value":"7", "is_raw":true}, {"mode":"OUT", "value":"99"}, {"mode":"INOUT", "value":"20", "is_raw":true}
-    ]})).unwrap();
-    let r = run_sql(sql.as_str().unwrap());
-    assert_eq!(r["rows"], json!([[8, 22]]), "{sql} -> {r}");
+    let identity = routine_names("pr_out").remove(0);
+    for identity in [None, Some(identity)] {
+        let sql = call("build_routine_call_sql", json!({"routine_name":"pr_out", "routine_type":"PROCEDURE", "identity_args":identity, "args":[
+            {"mode":"IN", "value":"7", "is_raw":true}, {"mode":"OUT", "value":"99"}, {"mode":"INOUT", "value":"20", "is_raw":true}
+        ]})).unwrap();
+        assert!(sql.as_str().unwrap().contains(", NULL, "), "{sql}");
+        let r = run_sql(sql.as_str().unwrap());
+        assert_eq!(r["rows"], json!([[8, 22]]), "{sql} -> {r}");
+    }
 }
 
 #[test]
