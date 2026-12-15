@@ -264,6 +264,16 @@ fn unreadable_limit_clauses_fall_back_to_wrapping() {
 }
 
 #[test]
+fn wrapping_respects_writes_after_nested_with_clauses() {
+    let query = "WITH r AS (SELECT 1 AS id), w AS (WITH s AS (SELECT id FROM r) INSERT INTO dest SELECT id FROM s RETURNING id) SELECT id FROM w LIMIT ALL";
+    assert!(paginate_query(query, 10, 1).is_none());
+    let read = "WITH w AS (WITH s AS (SELECT 'UPDATE' AS word) SELECT word FROM s) SELECT * FROM w LIMIT ALL";
+    assert!(paginate_query(read, 10, 1)
+        .unwrap()
+        .contains("tabularis_page"));
+}
+
+#[test]
 fn a_wrapped_statement_cannot_leak_a_comment_into_the_clause() {
     let sql = wrap_paginated_query("SELECT 1 LIMIT ALL -- note", 10, 1).unwrap();
     assert_eq!(

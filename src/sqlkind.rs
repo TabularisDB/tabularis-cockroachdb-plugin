@@ -131,8 +131,8 @@ pub fn with_parenthesized_main(query: &str) -> bool {
     with_main(query).is_some_and(|(_, parenthesized)| parenthesized)
 }
 
-fn with_main(query: &str) -> Option<(String, bool)> {
-    let toks = tokenize(query);
+/// Find the main statement and visit each CTE's body in source order.
+fn with_main_start<'a>(toks: &'a [Tok], mut visit_cte: impl FnMut(&'a [Tok])) -> Option<usize> {
     let mut i = 0;
     if toks.get(i) != Some(&Tok::Word("WITH".into())) {
         return None;
@@ -149,7 +149,7 @@ fn with_main(query: &str) -> Option<(String, bool)> {
         i += 1;
         // Optional column list.
         if toks.get(i) == Some(&Tok::Open) {
-            i = skip_group(&toks, i)?;
+            i = skip_group(toks, i)?;
         }
         if toks.get(i) != Some(&Tok::Word("AS".into())) {
             return None;
@@ -161,14 +161,21 @@ fn with_main(query: &str) -> Option<(String, bool)> {
         if toks.get(i) == Some(&Tok::Word("MATERIALIZED".into())) {
             i += 1;
         }
-        i = skip_group(&toks, i)?;
+        let end = skip_group(toks, i)?;
+        visit_cte(&toks[i + 1..end - 1]);
+        i = end;
         if toks.get(i) == Some(&Tok::Comma) {
             i += 1;
             continue;
         }
-        break;
+        return Some(i);
     }
-    let start = i;
+}
+
+fn with_main(query: &str) -> Option<(String, bool)> {
+    let toks = tokenize(query);
+    let start = with_main_start(&toks, |_| {})?;
+    let mut i = start;
     if toks.get(i) == Some(&Tok::Open) {
         // Validate the outer group before looking through its leading parens.
         skip_group(&toks, i)?;
@@ -180,6 +187,43 @@ fn with_main(query: &str) -> Option<(String, bool)> {
         Some(Tok::Word(w)) => Some((w.clone(), i != start)),
         _ => None,
     }
+}
+
+/// A statement with a data-modifying CTE must not be wrapped in a subquery.
+/// A CTE body can itself start with `WITH` before its main write statement.
+/// If a WITH clause cannot be parsed, don't risk wrapping it either.
+pub fn with_ctes_require_top_level(query: &str) -> bool {
+    let tokens = tokenize(query);
+    let ungroup = |ts: &[Tok]| ts.iter().take_while(|t| **t == Tok::Open).count();
+    let top = &tokens[ungroup(&tokens)..];
+    if !matches!(top.first(), Some(Tok::Word(w)) if w == "WITH") {
+        return false;
+    }
+    let mut bodies = Vec::new();
+    if with_main_start(top, |body| bodies.push(body)).is_none() {
+        return true;
+    }
+    while let Some(body) = bodies.pop() {
+        let body = &body[ungroup(body)..];
+        match body.first() {
+            Some(Tok::Word(w)) if w == "WITH" => {
+                let Some(main) = with_main_start(body, |cte| bodies.push(cte)) else {
+                    return true;
+                };
+                bodies.push(&body[main..]);
+            }
+            Some(Tok::Word(w))
+                if matches!(
+                    w.as_str(),
+                    "INSERT" | "UPDATE" | "DELETE" | "UPSERT" | "MERGE"
+                ) =>
+            {
+                return true
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// A statement that only reads, and whose grammar accepts a trailing

@@ -1237,12 +1237,16 @@ fn a_data_modifying_cte_feeding_a_select_still_runs_to_completion() {
 fn a_data_modifying_cte_that_cannot_be_wrapped_is_capped_client_side() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_cte_no_wrapper", "id INT PRIMARY KEY");
-    for bounds in ["LIMIT ALL", "LIMIT (3)"] {
+    for (prefix, bounds) in [
+        ("", "LIMIT ALL"),
+        ("", "LIMIT (3)"),
+        ("WITH unused AS (SELECT 1) ", "LIMIT ALL"),
+    ] {
         assert!(p
             .query("TRUNCATE live_cte_no_wrapper")
             .get("error")
             .is_none());
-        let sql = format!("WITH w AS (INSERT INTO live_cte_no_wrapper VALUES (10), (20), (30) RETURNING id) SELECT id FROM w ORDER BY id {bounds}");
+        let sql = format!("WITH w AS ({prefix}INSERT INTO live_cte_no_wrapper VALUES (10), (20), (30) RETURNING id) SELECT id FROM w ORDER BY id {bounds}");
         let r = p.call("execute_query", json!({"query":sql, "limit":1}));
         assert_eq!(r["result"]["rows"], json!([[10]]), "{r}");
         assert_eq!(r["result"]["truncated"], true, "{r}");
