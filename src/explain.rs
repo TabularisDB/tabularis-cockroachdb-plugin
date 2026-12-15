@@ -82,7 +82,10 @@ const TREE_CHARS: &[char] = &[' ', '│', '├', '└', '─', '\t'];
 
 /// Character offset of the `•` that starts a node, if the line has one.
 fn bullet_offset(line: &str) -> Option<usize> {
-    line.chars().position(|c| c == '•')
+    let prefix = line.trim_start_matches(TREE_CHARS);
+    prefix
+        .starts_with('•')
+        .then(|| line[..line.len() - prefix.len()].chars().count())
 }
 
 /// Split `key: value` on the first colon followed by a space (or ending the line).

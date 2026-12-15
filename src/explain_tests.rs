@@ -114,6 +114,21 @@ fn filter_over_scan_nests() {
 }
 
 #[test]
+fn bullets_in_attributes_do_not_start_nodes() {
+    let fixture = FILTER_SCAN
+        .replace("age > 30", "label = '•'")
+        .replace("users", "plan•table");
+    let root = parse_plan(&lines(&fixture)).unwrap().root;
+    assert_eq!(root.filter.as_deref(), Some("label = '•'"));
+    assert_eq!(root.children.len(), 1);
+    let scan = &root.children[0];
+    assert_eq!(scan.relation.as_deref(), Some("plan•table"));
+    assert_eq!(scan.extra["index"], "plan•table_pkey");
+    assert_eq!(scan.index_condition.as_deref(), Some("FULL SCAN"));
+    assert!(scan.children.is_empty());
+}
+
+#[test]
 fn analyze_reads_timings_and_actual_counts() {
     let plan = parse_plan(&lines(ANALYZE)).unwrap();
     assert!((plan.planning_time_ms.unwrap() - 0.412).abs() < 1e-9);

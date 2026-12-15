@@ -920,6 +920,88 @@ fn release_session_rolls_back_and_frees_the_connection() {
 }
 
 #[test]
+fn release_session_drains_a_saturated_request_queue() {
+    let Some(mut p) = Plugin::start_with(json!({"poolMaxSize":1})) else {
+        return;
+    };
+    let begin = p.call(
+        "execute_query",
+        json!({"query":"BEGIN", "session_id":"saturated"}),
+    );
+    assert_eq!(begin["result"]["in_transaction"], true, "{begin}");
+
+    // More than the 16 ordinary request permits, all waiting for the same connection.
+    let mut waiting: std::collections::HashSet<_> = (0..32)
+        .map(|_| p.send("execute_query", json!({"query":"SELECT 1"})))
+        .collect();
+    let ping = p.call("ping", json!({}));
+    assert!(ping["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("pool is busy"));
+    let release = p.send("release_session", json!({"session_id":"saturated"}));
+    let mut released = false;
+    for _ in 0..=waiting.len() {
+        let r = p.recv(5).expect("release must unblock the queued queries");
+        if r["id"] == release {
+            assert_eq!(r["result"]["released"], true, "{r}");
+            released = true;
+        } else {
+            assert!(waiting.remove(&r["id"].as_u64().unwrap()), "{r}");
+            assert_eq!(r["result"]["rows"], json!([[1]]), "{r}");
+        }
+    }
+    assert!(released && waiting.is_empty());
+}
+
+#[test]
+fn priority_release_still_waits_for_the_active_session_statement() {
+    let Some(mut p) = Plugin::start_with(json!({"poolMaxSize":1})) else {
+        return;
+    };
+    let mut observer = Plugin::start().unwrap();
+    let session = "active-release";
+    let begin = p.call(
+        "execute_query",
+        json!({"query":"BEGIN", "session_id":session}),
+    );
+    assert_eq!(begin["result"]["in_transaction"], true, "{begin}");
+    let sql = "SELECT pg_sleep(60) AS active_release_test";
+    let active = p.send("execute_query", json!({"query":sql, "session_id":session}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = observer.query(&format!(
+            "SELECT count(*) FROM [SHOW CLUSTER STATEMENTS] WHERE query = '{sql}'"
+        ));
+        if r["result"]["rows"] == json!([[1]]) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{r}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let release = p.send("release_session", json!({"session_id":session}));
+    assert!(
+        p.recv(1).is_none(),
+        "release must wait for the session lock"
+    );
+    writeln!(
+        p.stdin,
+        "{}",
+        json!({"jsonrpc":"2.0", "method":"cancel", "params":{"id":active}})
+    )
+    .unwrap();
+    let mut replies = [p.recv(5).unwrap(), p.recv(5).unwrap()];
+    replies.sort_by_key(|r| r["id"].as_u64().unwrap());
+    assert_eq!(replies[0]["id"], active);
+    assert!(replies[0]["result"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("57014"));
+    assert_eq!(replies[1]["id"], release);
+    assert_eq!(replies[1]["result"]["released"], true);
+}
+
+#[test]
 fn an_unpinned_run_never_leaves_a_transaction_for_the_next_borrower() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("DROP TABLE IF EXISTS live_q5");
@@ -1149,6 +1231,28 @@ fn a_data_modifying_cte_feeding_a_select_still_runs_to_completion() {
     let c = p.query("SELECT count(*) FROM live_cte4");
     assert_eq!(c["result"]["rows"], json!([[5]]), "{c}");
     p.query("DROP TABLE live_cte4");
+}
+
+#[test]
+fn a_data_modifying_cte_that_cannot_be_wrapped_is_capped_client_side() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_cte_no_wrapper", "id INT PRIMARY KEY");
+    for bounds in ["LIMIT ALL", "LIMIT (3)"] {
+        assert!(p
+            .query("TRUNCATE live_cte_no_wrapper")
+            .get("error")
+            .is_none());
+        let sql = format!("WITH w AS (INSERT INTO live_cte_no_wrapper VALUES (10), (20), (30) RETURNING id) SELECT id FROM w ORDER BY id {bounds}");
+        let r = p.call("execute_query", json!({"query":sql, "limit":1}));
+        assert_eq!(r["result"]["rows"], json!([[10]]), "{r}");
+        assert_eq!(r["result"]["truncated"], true, "{r}");
+        assert!(r["result"]["pagination"].is_null(), "{r}");
+        let r = p.query("SELECT id FROM live_cte_no_wrapper ORDER BY id");
+        assert_eq!(r["result"]["rows"], json!([[10], [20], [30]]), "{r}");
+    }
+    let r = p.call("execute_query", json!({"query":"WITH w AS (SELECT generate_series(1,3) AS id) SELECT id FROM w ORDER BY id LIMIT ALL", "limit":1, "page":2}));
+    assert_eq!(r["result"]["rows"], json!([[2]]), "{r}");
+    assert_eq!(r["result"]["pagination"]["has_more"], true, "{r}");
 }
 
 #[test]

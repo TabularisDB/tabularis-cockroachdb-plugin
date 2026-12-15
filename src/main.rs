@@ -40,7 +40,7 @@ mod utils;
 mod version;
 
 /// Requests that run at once. A slow query must not stop other calls from
-/// being read, and `cancel` / `ping` skip this limit entirely.
+/// being read, and priority methods skip this limit entirely.
 const MAX_CONCURRENT_REQUESTS: usize = 16;
 
 /// How long in-flight requests get to finish after stdin closes (the host is
@@ -51,11 +51,13 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const SESSION_SWEEP_INTERVAL: Duration = Duration::from_secs(600);
 
 /// Methods that must never queue behind slow queries: `cancel` is the relief
-/// valve for them, and a health check must answer while they run.
+/// valve for them, and a health check must answer while they run. Session
+/// release bypasses this queue because waiting queries may need its pinned
+/// connection; the handler still waits for the session's own lock.
 fn is_priority(method: Option<&str>) -> bool {
     matches!(
         method,
-        Some("cancel" | "ping" | "test_connection" | "initialize" | "shutdown")
+        Some("cancel" | "ping" | "test_connection" | "initialize" | "shutdown" | "release_session")
     )
 }
 
