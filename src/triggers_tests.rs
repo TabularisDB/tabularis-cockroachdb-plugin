@@ -89,6 +89,23 @@ fn quoted_database_and_object_names_are_handled() {
 }
 
 #[test]
+fn two_part_names_with_the_database_name_as_schema_are_unchanged() {
+    let bare = "CREATE TRIGGER x AFTER INSERT ON trg.t FOR EACH ROW EXECUTE FUNCTION trg.f()";
+    assert_eq!(strip_database_prefix(bare, "trg"), bare);
+
+    // Periods and escaped quotes inside an identifier do not add name parts.
+    let quoted = r#"CREATE TRIGGER x AFTER INSERT ON "My DB"."t.part" FOR EACH ROW EXECUTE FUNCTION "My DB"."f"".part"()"#;
+    assert_eq!(strip_database_prefix(quoted, "My DB"), quoted);
+}
+
+#[test]
+fn legacy_prefix_is_removed_before_quoted_schema_and_object_names() {
+    let legacy = r#"CREATE TRIGGER x AFTER INSERT ON "My DB"."s.part"."t.part" FOR EACH ROW EXECUTE PROCEDURE "My DB"."s.part"."f"".part"()"#;
+    let modern = r#"CREATE TRIGGER x AFTER INSERT ON "s.part"."t.part" FOR EACH ROW EXECUTE PROCEDURE "s.part"."f"".part"()"#;
+    assert_eq!(strip_database_prefix(legacy, "My DB"), modern);
+}
+
+#[test]
 fn text_that_is_not_a_trigger_is_left_alone() {
     assert_eq!(
         strip_database_prefix("SELECT trg.public.t", "trg"),

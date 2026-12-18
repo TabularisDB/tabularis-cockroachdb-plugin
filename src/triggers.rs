@@ -138,12 +138,45 @@ fn database_prefixes(database: &str) -> Vec<String> {
     out
 }
 
+/// Return the text after the leading identifier, respecting quoted names.
+fn after_identifier(text: &str) -> Option<&str> {
+    if let Some(quoted) = text.strip_prefix('"') {
+        let mut rest = quoted;
+        while let Some(quote) = rest.find('"') {
+            rest = &rest[quote + 1..];
+            if let Some(escaped) = rest.strip_prefix('"') {
+                rest = escaped;
+            } else {
+                return Some(rest);
+            }
+        }
+        return None;
+    }
+    let end = text
+        .find(|c: char| {
+            !(c.is_ascii_alphanumeric()
+                || c == '_'
+                || c == '$'
+                || (!c.is_ascii() && !c.is_whitespace()))
+        })
+        .unwrap_or(text.len());
+    (end != 0).then_some(&text[end..])
+}
+
+/// A matching database prefix belongs only to a three-part name.
+fn database_prefix_len(text: &str, prefixes: &[String]) -> Option<usize> {
+    let prefix = prefixes.iter().find(|p| text.starts_with(p.as_str()))?;
+    let after_schema = after_identifier(&text[prefix.len()..])?;
+    let after_object = after_identifier(after_schema.strip_prefix('.')?)?;
+    (!after_object.starts_with('.')).then_some(prefix.len())
+}
+
 /// Remove `<database>.` from the table after `ON` and the function after
-/// `EXECUTE FUNCTION|PROCEDURE`. v24.3 prints `ON db.public.t`; the host reads
-/// `schema.table`. Anything else in the statement is left alone.
+/// `EXECUTE FUNCTION|PROCEDURE` only in three-part names. Preserve modern
+/// `schema.object` names, even when the schema matches the database.
 pub fn strip_database_prefix(statement: &str, database: &str) -> String {
     let prefixes = database_prefixes(database);
-    let mut remove: Vec<usize> = Vec::new();
+    let mut remove: Vec<(usize, usize)> = Vec::new();
 
     // The table: the token after the first top-level `ON`, past the events.
     let mut pos = 0;
@@ -158,11 +191,8 @@ pub fn strip_database_prefix(statement: &str, database: &str) -> String {
                     {
                         pos += 1;
                     }
-                    if prefixes
-                        .iter()
-                        .any(|p| statement[pos..].starts_with(p.as_str()))
-                    {
-                        remove.push(pos);
+                    if let Some(len) = database_prefix_len(&statement[pos..], &prefixes) {
+                        remove.push((pos, len));
                     }
                     break;
                 }
@@ -179,11 +209,8 @@ pub fn strip_database_prefix(statement: &str, database: &str) -> String {
         .filter_map(|k| upper.rfind(k).map(|i| i + k.len()))
         .max();
     if let Some(at) = tail {
-        if prefixes
-            .iter()
-            .any(|p| statement[at..].starts_with(p.as_str()))
-        {
-            remove.push(at);
+        if let Some(len) = database_prefix_len(&statement[at..], &prefixes) {
+            remove.push((at, len));
         }
     }
 
@@ -191,11 +218,7 @@ pub fn strip_database_prefix(statement: &str, database: &str) -> String {
     remove.dedup();
     let mut out = String::with_capacity(statement.len());
     let mut last = 0;
-    for at in remove {
-        let len = prefixes
-            .iter()
-            .find(|p| statement[at..].starts_with(p.as_str()))
-            .map_or(0, String::len);
+    for (at, len) in remove {
         out.push_str(&statement[last..at]);
         last = at + len;
     }
