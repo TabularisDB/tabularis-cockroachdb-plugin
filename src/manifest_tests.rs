@@ -56,6 +56,14 @@ fn the_postgres_preset_is_extended_not_replaced() {
 }
 
 #[test]
+fn the_manifest_declares_server_sessions_capability() {
+    assert_eq!(
+        manifest()["capabilities"]["server_sessions"],
+        serde_json::json!(true)
+    );
+}
+
+#[test]
 fn only_vocabulary_fields_are_overridden() {
     // Quotes, comments, escapes and literals come from the preset: the
     // descriptor adds words, it does not change how the host reads SQL.

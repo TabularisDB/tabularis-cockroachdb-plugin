@@ -3,7 +3,22 @@
 //! These mirror the `ConnectionParams` struct the host sends. Keep fields
 //! optional — different database types leave different fields blank.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Mirrors `crate::models::ServerSession` on the Tabularis host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerSession {
+    pub id: String,
+    pub user: String,
+    pub host: Option<String>,
+    pub database: Option<String>,
+    pub command: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub state: Option<String>,
+    pub query: Option<String>,
+    pub is_current: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct ConnectionParams {

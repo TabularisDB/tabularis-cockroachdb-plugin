@@ -1,0 +1,181 @@
+//! CockroachDB cluster session listing, query cancellation, and session
+//! termination (`list_server_sessions`, `cancel_server_session`, and
+//! `terminate_server_session`).
+//!
+//! Uses standard CockroachDB SQL statements (`SHOW CLUSTER SESSIONS`,
+//! `SHOW CLUSTER QUERIES`, `SHOW session_id`, `CANCEL QUERIES`, and
+//! `CANCEL SESSION`) rather than `crdb_internal` tables so the handlers remain
+//! supported across cluster configurations and CockroachDB releases.
+
+use serde_json::{json, Value};
+
+use super::metadata::str_param;
+use crate::client::{self, PoolKind};
+use crate::error::PluginError;
+use crate::models::{inner_params, ConnectionParams, ServerSession};
+use crate::rpc::result_response;
+
+/// Standard CockroachDB cluster session query using `SHOW CLUSTER SESSIONS` as
+/// a table source.
+pub(crate) const LIST_SESSIONS_SQL: &str = r#"
+SELECT
+    session_id::STRING,
+    COALESCE(user_name::STRING, ''),
+    NULLIF(client_address::STRING, ''),
+    NULLIF(application_name::STRING, ''),
+    NULLIF(status::STRING, ''),
+    CASE
+        WHEN oldest_query_start IS NOT NULL
+            THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (clock_timestamp() - oldest_query_start)) * 1000))::INT8
+        ELSE NULL
+    END AS duration_ms,
+    COALESCE(NULLIF(active_queries::STRING, ''), NULLIF(last_active_query::STRING, '')) AS query
+FROM [SHOW CLUSTER SESSIONS]
+ORDER BY duration_ms DESC NULLS LAST, session_id ASC
+"#;
+
+/// Validate a CockroachDB session ID strictly: 1–64 ASCII hex digits.
+/// Returns the canonical lowercase hex string.
+pub(crate) fn parse_crdb_session_id(session_id: &str) -> Result<String, PluginError> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(PluginError::invalid_params(format!(
+            "Invalid CockroachDB session ID: '{session_id}'"
+        )));
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Build `CANCEL QUERIES` for the currently executing query(s) of `session_id`
+/// without closing the session itself.
+pub(crate) fn build_cancel_session_queries_sql(validated_session_id: &str) -> String {
+    format!(
+        "CANCEL QUERIES (SELECT query_id FROM [SHOW CLUSTER QUERIES] WHERE session_id = '{validated_session_id}')"
+    )
+}
+
+/// Build `CANCEL SESSION` to terminate `session_id`.
+pub(crate) fn build_terminate_session_sql(validated_session_id: &str) -> String {
+    format!("CANCEL SESSION '{validated_session_id}'")
+}
+
+pub(crate) fn non_empty_opt(value: Option<String>) -> Option<String> {
+    value.and_then(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+/// Filter out the observer session itself from `SHOW CLUSTER SESSIONS`.
+pub(crate) fn finalize_sessions(
+    sessions: Vec<ServerSession>,
+    observer_session_id: Option<&str>,
+) -> Vec<ServerSession> {
+    let observer = observer_session_id.map(str::trim);
+    sessions
+        .into_iter()
+        .filter(|s| observer.is_none_or(|obs| !s.id.eq_ignore_ascii_case(obs)))
+        .collect()
+}
+
+fn require_conn_params(params: &Value) -> Result<ConnectionParams, PluginError> {
+    let raw = inner_params(params);
+    if !raw.is_object() {
+        return Err(PluginError::invalid_params(
+            "Invalid connection params: expected JSON object",
+        ));
+    }
+    Ok(ConnectionParams::from_value(raw))
+}
+
+async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
+    let conn = require_conn_params(params)?;
+    let entry = client::get_pool(&conn, PoolKind::Metadata)?;
+    let db_client = entry.pool.get().await.map_err(client::pool_error)?;
+
+    let observer_id = db_client
+        .query_opt("SHOW session_id", &[])
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| row.try_get::<_, String>(0).ok());
+
+    let rows = db_client.query(LIST_SESSIONS_SQL, &[]).await?;
+
+    let raw_sessions = rows
+        .into_iter()
+        .map(|row| {
+            let id: String = row.try_get(0).unwrap_or_default();
+            let user: String = row.try_get(1).unwrap_or_default();
+            let host: Option<String> = non_empty_opt(row.try_get(2).ok().flatten());
+            let command: Option<String> = non_empty_opt(row.try_get(3).ok().flatten());
+            let state: Option<String> = non_empty_opt(row.try_get(4).ok().flatten());
+            let duration_ms: Option<u64> = row
+                .try_get::<_, Option<i64>>(5)
+                .ok()
+                .flatten()
+                .and_then(|v| u64::try_from(v).ok());
+            let query: Option<String> = non_empty_opt(row.try_get(6).ok().flatten());
+
+            ServerSession {
+                id,
+                user,
+                host,
+                database: None,
+                command,
+                duration_ms,
+                state,
+                query,
+                is_current: false,
+            }
+        })
+        .collect();
+
+    let sessions = finalize_sessions(raw_sessions, observer_id.as_deref());
+    serde_json::to_value(sessions)
+        .map_err(|e| PluginError::internal(format!("Failed to serialize sessions: {e}")))
+}
+
+async fn cancel_session_inner(params: &Value) -> Result<Value, PluginError> {
+    let conn = require_conn_params(params)?;
+    let raw_id = str_param(params, &["session_id", "sessionId"])?;
+    let session_id = parse_crdb_session_id(raw_id)?;
+    let sql = build_cancel_session_queries_sql(&session_id);
+
+    let entry = client::get_pool(&conn, PoolKind::Metadata)?;
+    let db_client = entry.pool.get().await.map_err(client::pool_error)?;
+    db_client.batch_execute(&sql).await?;
+    Ok(json!(null))
+}
+
+async fn terminate_session_inner(params: &Value) -> Result<Value, PluginError> {
+    let conn = require_conn_params(params)?;
+    let raw_id = str_param(params, &["session_id", "sessionId"])?;
+    let session_id = parse_crdb_session_id(raw_id)?;
+    let sql = build_terminate_session_sql(&session_id);
+
+    let entry = client::get_pool(&conn, PoolKind::Metadata)?;
+    let db_client = entry.pool.get().await.map_err(client::pool_error)?;
+    db_client.batch_execute(&sql).await?;
+    Ok(json!(null))
+}
+
+pub async fn list_server_sessions(id: Value, params: &Value) -> Value {
+    result_response(id, list_sessions_inner(params).await)
+}
+
+pub async fn cancel_server_session(id: Value, params: &Value) -> Value {
+    result_response(id, cancel_session_inner(params).await)
+}
+
+pub async fn terminate_server_session(id: Value, params: &Value) -> Value {
+    result_response(id, terminate_session_inner(params).await)
+}
+
+#[cfg(test)]
+#[path = "sessions_tests.rs"]
+mod tests;
