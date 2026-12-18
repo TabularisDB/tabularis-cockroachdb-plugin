@@ -2,8 +2,8 @@ use crate::models::ServerSession;
 use crate::rpc::handle_line;
 
 use super::{
-    build_cancel_session_queries_sql, build_terminate_session_sql, finalize_sessions,
-    non_empty_opt, parse_crdb_session_id, LIST_SESSIONS_SQL,
+    build_cancel_session_queries_sql, build_terminate_session_sql, command_for_session,
+    finalize_sessions, non_empty_opt, parse_crdb_session_id, LIST_SESSIONS_SQL,
 };
 
 fn sample_session(id: &str) -> ServerSession {
@@ -62,14 +62,43 @@ fn builds_expected_cancel_and_terminate_sql() {
 }
 
 #[test]
-fn finalize_sessions_excludes_observer_case_insensitively() {
+fn finalize_sessions_excludes_observer_and_marks_live_query_sessions_current() {
     let sessions = vec![
         sample_session("17e3c4a500000001"),
         sample_session("17e3c4a500000002"),
+        sample_session("17e3c4a500000003"),
     ];
-    let filtered = finalize_sessions(sessions, Some("17E3C4A500000001"));
-    assert_eq!(filtered.len(), 1);
+    let current = vec![
+        "17E3C4A500000001".to_string(),
+        "17E3C4A500000002".to_string(),
+    ];
+    let filtered = finalize_sessions(sessions, Some("17E3C4A500000001"), &current);
+    assert_eq!(filtered.len(), 2);
     assert_eq!(filtered[0].id, "17e3c4a500000002");
+    assert!(filtered[0].is_current);
+    assert_eq!(filtered[1].id, "17e3c4a500000003");
+    assert!(!filtered[1].is_current);
+}
+
+#[test]
+fn command_for_session_distinguishes_running_from_idle() {
+    assert_eq!(
+        command_for_session(Some("ACTIVE"), Some("SELECT 1")),
+        Some("Query".to_string())
+    );
+    assert_eq!(
+        command_for_session(Some("ACTIVE"), None),
+        Some("Query".to_string())
+    );
+    assert_eq!(
+        command_for_session(Some("IDLE"), None),
+        Some("Idle".to_string())
+    );
+    assert_eq!(
+        command_for_session(Some("IDLE (in transaction)"), None),
+        Some("Idle".to_string())
+    );
+    assert_eq!(command_for_session(None, None), None);
 }
 
 #[test]
@@ -83,8 +112,13 @@ fn drops_empty_optional_strings() {
 }
 
 #[test]
-fn list_sessions_sql_avoids_crdb_internal() {
+fn list_sessions_sql_uses_active_query_start_and_active_queries_only() {
     assert!(LIST_SESSIONS_SQL.contains("SHOW CLUSTER SESSIONS"));
+    assert!(LIST_SESSIONS_SQL.contains("active_query_start"));
+    assert!(LIST_SESSIONS_SQL.contains("active_queries"));
+    assert!(!LIST_SESSIONS_SQL.contains("oldest_query_start"));
+    assert!(!LIST_SESSIONS_SQL.contains("last_active_query"));
+    assert!(!LIST_SESSIONS_SQL.contains("application_name"));
     assert!(!LIST_SESSIONS_SQL.contains("crdb_internal"));
 }
 

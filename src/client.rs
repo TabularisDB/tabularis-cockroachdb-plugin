@@ -9,10 +9,12 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::future::Future;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use deadpool_postgres::{Hook, HookError, Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
+use deadpool_postgres::{
+    Hook, HookError, Manager, ManagerConfig, Pool, RecyclingMethod, Runtime, StatementCache,
+};
 #[cfg(test)]
 use tokio::runtime::Runtime as TokioRuntime;
 
@@ -267,16 +269,30 @@ async fn resolve_current_schema(client: &tokio_postgres::Client) -> String {
     "public".to_string()
 }
 
+type PoolSessionMap = HashMap<usize, (Weak<StatementCache>, String)>;
+
 /// A pool plus the server info captured when its first connection came up.
 pub struct PoolEntry {
     pub pool: Pool,
     pub database: String,
     info: Arc<Mutex<Option<ServerInfo>>>,
+    sessions: Arc<Mutex<PoolSessionMap>>,
 }
 
 impl PoolEntry {
     pub fn server_info(&self) -> Option<ServerInfo> {
         self.info.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Return the CockroachDB session IDs of currently live physical
+    /// connections belonging to this pool, pruning any whose connection has
+    /// already been dropped.
+    pub fn live_session_ids(&self) -> Vec<String> {
+        let Ok(mut map) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        map.retain(|_, (weak, _)| weak.strong_count() > 0);
+        map.values().map(|(_, sid)| sid.clone()).collect()
     }
 }
 
@@ -295,11 +311,14 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
     );
     let info: Arc<Mutex<Option<ServerInfo>>> = Arc::new(Mutex::new(None));
     let hook_info = info.clone();
+    let sessions: Arc<Mutex<PoolSessionMap>> = Arc::new(Mutex::new(HashMap::new()));
+    let hook_sessions = sessions.clone();
     let pool = Pool::builder(manager)
         .max_size(size)
         .runtime(Runtime::Tokio1)
         .post_create(Hook::async_fn(move |client, _| {
             let hook_info = hook_info.clone();
+            let hook_sessions = hook_sessions.clone();
             Box::pin(async move {
                 let server = bootstrap(client, None)
                     .await
@@ -307,9 +326,17 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
                 if let Ok(mut g) = hook_info.lock() {
                     *g = Some(server);
                 }
-                // For the `CANCEL QUERIES` fallback; a failure only disables it.
+                // For the `CANCEL QUERIES` fallback and `is_current` tagging;
+                // a failure only disables them.
                 if let Ok(row) = client.query_one("SHOW session_id", &[]).await {
                     if let Ok(sid) = row.try_get::<_, String>(0) {
+                        if let Ok(mut map) = hook_sessions.lock() {
+                            map.retain(|_, (weak, _)| weak.strong_count() > 0);
+                            map.insert(
+                                Arc::as_ptr(&client.statement_cache) as usize,
+                                (Arc::downgrade(&client.statement_cache), sid.clone()),
+                            );
+                        }
                         crate::cancel::remember_session(client, sid);
                     }
                 }
@@ -322,7 +349,23 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
         pool,
         database: conn.database.clone(),
         info,
+        sessions,
     })
+}
+
+/// Return the live CockroachDB session IDs currently open in the existing
+/// [`PoolKind::Query`] pool for `params`, without creating a new pool.
+pub fn live_query_session_ids(params: &ConnectionParams) -> Result<Vec<String>, PluginError> {
+    let settings = settings::get();
+    let conn = Connection::resolve(params, &settings)?;
+    let key = conn.pool_key(PoolKind::Query, settings.pool_max_size);
+    let map = pools()
+        .lock()
+        .map_err(|_| PluginError::internal("pool registry poisoned"))?;
+    Ok(map
+        .get(&key)
+        .map(|entry| entry.live_session_ids())
+        .unwrap_or_default())
 }
 
 /// Get (or create) the pool for these connection params.

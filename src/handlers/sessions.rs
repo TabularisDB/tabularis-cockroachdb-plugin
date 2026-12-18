@@ -16,20 +16,21 @@ use crate::models::{inner_params, ConnectionParams, ServerSession};
 use crate::rpc::result_response;
 
 /// Standard CockroachDB cluster session query using `SHOW CLUSTER SESSIONS` as
-/// a table source.
+/// a table source. Only running SQL (`active_queries`) is returned in `query`
+/// so idle sessions that previously ran a query do not falsely match the
+/// host's Active-only filter.
 pub(crate) const LIST_SESSIONS_SQL: &str = r#"
 SELECT
     session_id::STRING,
     COALESCE(user_name::STRING, ''),
     NULLIF(client_address::STRING, ''),
-    NULLIF(application_name::STRING, ''),
     NULLIF(status::STRING, ''),
     CASE
-        WHEN oldest_query_start IS NOT NULL
-            THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (clock_timestamp() - oldest_query_start)) * 1000))::INT8
+        WHEN active_query_start IS NOT NULL
+            THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (clock_timestamp() - active_query_start)) * 1000))::INT8
         ELSE NULL
     END AS duration_ms,
-    COALESCE(NULLIF(active_queries::STRING, ''), NULLIF(last_active_query::STRING, '')) AS query
+    NULLIF(active_queries::STRING, '') AS query
 FROM [SHOW CLUSTER SESSIONS]
 ORDER BY duration_ms DESC NULLS LAST, session_id ASC
 "#;
@@ -70,15 +71,40 @@ pub(crate) fn non_empty_opt(value: Option<String>) -> Option<String> {
     })
 }
 
-/// Filter out the observer session itself from `SHOW CLUSTER SESSIONS`.
+/// Map CockroachDB session status + running SQL to a host-compatible activity
+/// command (`"Query"` when executing, `"Idle"` when idle) so the host's
+/// Active-only filter accurately distinguishes running vs. idle sessions.
+pub(crate) fn command_for_session(state: Option<&str>, query: Option<&str>) -> Option<String> {
+    let has_running_query = query.is_some_and(|q| !q.trim().is_empty());
+    if has_running_query {
+        return Some("Query".to_string());
+    }
+    let normalized_state = state.map(|s| s.trim().to_ascii_lowercase());
+    match normalized_state.as_deref() {
+        Some("active") => Some("Query".to_string()),
+        Some(_) => Some("Idle".to_string()),
+        None => None,
+    }
+}
+
+/// Filter out the observer session itself from `SHOW CLUSTER SESSIONS` and mark
+/// live Tabularis query-pool sessions for the selected connection as
+/// `is_current: true`.
 pub(crate) fn finalize_sessions(
     sessions: Vec<ServerSession>,
     observer_session_id: Option<&str>,
+    current_session_ids: &[String],
 ) -> Vec<ServerSession> {
     let observer = observer_session_id.map(str::trim);
     sessions
         .into_iter()
         .filter(|s| observer.is_none_or(|obs| !s.id.eq_ignore_ascii_case(obs)))
+        .map(|mut s| {
+            s.is_current = current_session_ids
+                .iter()
+                .any(|cid| s.id.eq_ignore_ascii_case(cid.trim()));
+            s
+        })
         .collect()
 }
 
@@ -104,6 +130,7 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
         .flatten()
         .and_then(|row| row.try_get::<_, String>(0).ok());
 
+    let current_query_ids = client::live_query_session_ids(&conn).unwrap_or_default();
     let rows = db_client.query(LIST_SESSIONS_SQL, &[]).await?;
 
     let raw_sessions = rows
@@ -112,14 +139,14 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
             let id: String = row.try_get(0).unwrap_or_default();
             let user: String = row.try_get(1).unwrap_or_default();
             let host: Option<String> = non_empty_opt(row.try_get(2).ok().flatten());
-            let command: Option<String> = non_empty_opt(row.try_get(3).ok().flatten());
-            let state: Option<String> = non_empty_opt(row.try_get(4).ok().flatten());
+            let state: Option<String> = non_empty_opt(row.try_get(3).ok().flatten());
             let duration_ms: Option<u64> = row
-                .try_get::<_, Option<i64>>(5)
+                .try_get::<_, Option<i64>>(4)
                 .ok()
                 .flatten()
                 .and_then(|v| u64::try_from(v).ok());
-            let query: Option<String> = non_empty_opt(row.try_get(6).ok().flatten());
+            let query: Option<String> = non_empty_opt(row.try_get(5).ok().flatten());
+            let command = command_for_session(state.as_deref(), query.as_deref());
 
             ServerSession {
                 id,
@@ -135,7 +162,7 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
         })
         .collect();
 
-    let sessions = finalize_sessions(raw_sessions, observer_id.as_deref());
+    let sessions = finalize_sessions(raw_sessions, observer_id.as_deref(), &current_query_ids);
     serde_json::to_value(sessions)
         .map_err(|e| PluginError::internal(format!("Failed to serialize sessions: {e}")))
 }
