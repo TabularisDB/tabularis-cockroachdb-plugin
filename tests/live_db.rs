@@ -4688,6 +4688,85 @@ fn a_new_tunnel_port_gets_its_own_pool() {
     stop_b.store(true, Ordering::SeqCst);
 }
 
+fn server_session_id(plugin: &mut Plugin) -> String {
+    let response = plugin.query("SHOW session_id");
+    response["result"]["rows"][0][0]
+        .as_str()
+        .expect("server session ID")
+        .to_owned()
+}
+
+fn wait_for_server_sessions(observer: &mut Plugin, ready: impl Fn(&[Value]) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let response = observer.call("list_server_sessions", json!({}));
+        let sessions = response["result"].as_array().expect("session list");
+        if ready(sessions) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "unexpected session list: {response}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn cancel_server_session_interrupts_query_but_preserves_connection() {
+    let Some(mut observer) = Plugin::start() else {
+        return;
+    };
+    let mut target = Plugin::start().unwrap();
+    let id = server_session_id(&mut target);
+    let slow = target.send(
+        "execute_query",
+        json!({"query":"SELECT pg_sleep(60) AS server_cancel_test"}),
+    );
+    wait_for_server_sessions(&mut observer, |sessions| {
+        sessions.iter().any(|s| {
+            s["id"] == id
+                && s["query"]
+                    .as_str()
+                    .is_some_and(|sql| sql.contains("server_cancel_test"))
+        })
+    });
+
+    let response = observer.call("cancel_server_session", json!({"session_id": id}));
+    assert_eq!(response.get("result"), Some(&Value::Null), "{response}");
+    let cancelled = target.recv(10).expect("cancelled query response");
+    assert_eq!(cancelled["id"], slow);
+    assert!(
+        cancelled["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("SQLSTATE 57014")),
+        "{cancelled}"
+    );
+    assert_eq!(server_session_id(&mut target), id);
+}
+
+#[test]
+fn terminate_server_session_closes_only_the_target() {
+    let Some(mut observer) = Plugin::start() else {
+        return;
+    };
+    let mut target = Plugin::start().unwrap();
+    let mut other = Plugin::start().unwrap();
+    let id = server_session_id(&mut target);
+    let other_id = server_session_id(&mut other);
+    assert_ne!(id, other_id);
+    wait_for_server_sessions(&mut observer, |sessions| {
+        sessions.iter().any(|s| s["id"] == id)
+    });
+
+    let response = observer.call("terminate_server_session", json!({"session_id": id}));
+    assert_eq!(response.get("result"), Some(&Value::Null), "{response}");
+    wait_for_server_sessions(&mut observer, |sessions| {
+        !sessions.iter().any(|s| s["id"] == id) && sessions.iter().any(|s| s["id"] == other_id)
+    });
+    assert_eq!(server_session_id(&mut other), other_id);
+}
+
 #[test]
 fn list_server_sessions_marks_other_metadata_sessions_current_and_excludes_observer() {
     let Some(mut p) = Plugin::start() else { return };
@@ -4696,16 +4775,13 @@ fn list_server_sessions_marks_other_metadata_sessions_current_and_excludes_obser
     };
 
     // Open an external session in a separate plugin process and capture its session ID.
-    let ext_sid_resp = external.query("SHOW session_id");
-    let external_sid = ext_sid_resp["result"]["rows"][0][0]
-        .as_str()
-        .expect("external session_id")
-        .to_string();
+    let external_sid = server_session_id(&mut external);
 
-    // Fan out concurrent metadata calls on `p` so its metadata pool opens
-    // multiple live connections (at least two: the future observer plus sibling
-    // plugin-owned metadata sessions).
+    // A warm observer can list sessions while its siblings are still connecting.
+    let warm = p.call("list_server_sessions", json!({}));
+    assert!(warm["result"].is_array(), "{warm}");
     let burst = 8;
+    let mut responses = Vec::new();
     for _ in 0..burst {
         p.send("list_server_sessions", json!({}));
     }
@@ -4713,10 +4789,8 @@ fn list_server_sessions_marks_other_metadata_sessions_current_and_excludes_obser
         let resp = p
             .recv(15)
             .expect("concurrent list_server_sessions response");
-        assert!(
-            resp.get("result").is_some(),
-            "burst response failed: {resp}"
-        );
+        assert!(resp["result"].is_array(), "burst response failed: {resp}");
+        responses.push(resp);
     }
 
     let listed = p.call("list_server_sessions", json!({}));
@@ -4739,6 +4813,22 @@ fn list_server_sessions_marks_other_metadata_sessions_current_and_excludes_obser
             .any(|s| s["is_current"].as_bool() == Some(true)),
         "expected at least one sibling metadata session marked is_current=true: {sessions:?}"
     );
+
+    // Compare the actual burst results against ownership once the pool settles.
+    // A listing omits its observer, so only compare IDs present in both snapshots.
+    for resp in &responses {
+        for row in resp["result"].as_array().unwrap() {
+            if sessions
+                .iter()
+                .any(|s| s["is_current"] == true && s["id"] == row["id"])
+            {
+                assert_eq!(
+                    row["is_current"], true,
+                    "owned session marked external during burst: {row}"
+                );
+            }
+        }
+    }
 
     // External session must be present and NOT marked Current.
     let ext_row = sessions

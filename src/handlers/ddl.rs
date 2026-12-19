@@ -18,10 +18,9 @@
 //! transaction has restrictions. The one exception is replacing a view whose
 //! columns change, which must drop and create it atomically.
 
-use deadpool_postgres::Object;
 use serde_json::{json, Value};
 
-use crate::client::{self, PoolKind};
+use crate::client::{self, Object, PoolKind};
 use crate::ddl::{self, ColumnDef};
 use crate::error::PluginError;
 use crate::handlers::query::QueryError;

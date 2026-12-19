@@ -5,12 +5,11 @@
 //! supported releases, and `SHOW TRIGGERS` has no schema-wide form, so the
 //! tables of the schema are asked, in batches.
 
-use deadpool_postgres::Object;
 use serde_json::{json, Value};
 use tokio_postgres::SimpleQueryMessage;
 
 use super::metadata::{ctx, list_relations, str_param, Ctx};
-use crate::client::{self, PoolKind};
+use crate::client::{self, Object, PoolKind};
 use crate::error::{pg_sqlstate, PluginError};
 use crate::introspection::RelKind;
 use crate::models::{inner_params, ConnectionParams};

@@ -12,8 +12,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
+use deadpool::managed::{self, Hook, HookError};
 use deadpool_postgres::{
-    Hook, HookError, Manager, ManagerConfig, Pool, RecyclingMethod, Runtime, StatementCache,
+    ClientWrapper, Manager, ManagerConfig, RecyclingMethod, Runtime, StatementCache,
 };
 #[cfg(test)]
 use tokio::runtime::Runtime as TokioRuntime;
@@ -270,13 +271,59 @@ async fn resolve_current_schema(client: &tokio_postgres::Client) -> String {
 }
 
 type PoolSessionMap = HashMap<usize, (Weak<StatementCache>, String)>;
+pub type Object = managed::Object<SessionManager>;
+type Pool = managed::Pool<SessionManager>;
+
+/// CockroachDB can list a session before the wire handshake finishes. Track
+/// creation from before connect, not just from deadpool's post-create hook.
+pub struct SessionManager {
+    inner: Manager,
+    registering: tokio::sync::RwLock<()>,
+    sessions: Mutex<PoolSessionMap>,
+}
+
+impl managed::Manager for SessionManager {
+    type Type = ClientWrapper;
+    type Error = tokio_postgres::Error;
+
+    async fn create(&self) -> Result<ClientWrapper, Self::Error> {
+        // Connect concurrently, but let a listing wait for all earlier creates.
+        let _registration = self.registering.read().await;
+        let client = self.inner.create().await?;
+        // A failed lookup disables only ownership tagging and SQL cancellation.
+        if let Ok(row) = client.query_one("SHOW session_id", &[]).await {
+            if let Ok(sid) = row.try_get::<_, String>(0) {
+                if let Ok(mut map) = self.sessions.lock() {
+                    map.retain(|_, (weak, _)| weak.strong_count() > 0);
+                    map.insert(
+                        Arc::as_ptr(&client.statement_cache) as usize,
+                        (Arc::downgrade(&client.statement_cache), sid.clone()),
+                    );
+                }
+                crate::cancel::remember_session(&client, sid);
+            }
+        }
+        Ok(client)
+    }
+
+    async fn recycle(
+        &self,
+        client: &mut ClientWrapper,
+        metrics: &managed::Metrics,
+    ) -> managed::RecycleResult<Self::Error> {
+        self.inner.recycle(client, metrics).await
+    }
+
+    fn detach(&self, client: &mut ClientWrapper) {
+        self.inner.detach(client);
+    }
+}
 
 /// A pool plus the server info captured when its first connection came up.
 pub struct PoolEntry {
     pub pool: Pool,
     pub database: String,
     info: Arc<Mutex<Option<ServerInfo>>>,
-    sessions: Arc<Mutex<PoolSessionMap>>,
 }
 
 impl PoolEntry {
@@ -287,12 +334,16 @@ impl PoolEntry {
     /// Return the CockroachDB session IDs of currently live physical
     /// connections belonging to this pool, pruning any whose connection has
     /// already been dropped.
-    pub fn live_session_ids(&self) -> Vec<String> {
-        let Ok(mut map) = self.sessions.lock() else {
-            return Vec::new();
-        };
+    async fn live_session_ids(&self) -> Result<Vec<String>, PluginError> {
+        // Wait for registrations already in progress, not for checked-out clients.
+        let manager = self.pool.manager();
+        let _snapshot = manager.registering.write().await;
+        let mut map = manager
+            .sessions
+            .lock()
+            .map_err(|_| PluginError::internal("pool session registry poisoned"))?;
         map.retain(|_, (weak, _)| weak.strong_count() > 0);
-        map.values().map(|(_, sid)| sid.clone()).collect()
+        Ok(map.values().map(|(_, sid)| sid.clone()).collect())
     }
 }
 
@@ -311,64 +362,53 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
     );
     let info: Arc<Mutex<Option<ServerInfo>>> = Arc::new(Mutex::new(None));
     let hook_info = info.clone();
-    let sessions: Arc<Mutex<PoolSessionMap>> = Arc::new(Mutex::new(HashMap::new()));
-    let hook_sessions = sessions.clone();
-    let pool = Pool::builder(manager)
-        .max_size(size)
-        .runtime(Runtime::Tokio1)
-        .post_create(Hook::async_fn(move |client, _| {
-            let hook_info = hook_info.clone();
-            let hook_sessions = hook_sessions.clone();
-            Box::pin(async move {
-                let server = bootstrap(client, None)
-                    .await
-                    .map_err(|e| HookError::message(e.message))?;
-                if let Ok(mut g) = hook_info.lock() {
-                    *g = Some(server);
-                }
-                // For the `CANCEL QUERIES` fallback and `is_current` tagging;
-                // a failure only disables them.
-                if let Ok(row) = client.query_one("SHOW session_id", &[]).await {
-                    if let Ok(sid) = row.try_get::<_, String>(0) {
-                        if let Ok(mut map) = hook_sessions.lock() {
-                            map.retain(|_, (weak, _)| weak.strong_count() > 0);
-                            map.insert(
-                                Arc::as_ptr(&client.statement_cache) as usize,
-                                (Arc::downgrade(&client.statement_cache), sid.clone()),
-                            );
-                        }
-                        crate::cancel::remember_session(client, sid);
-                    }
-                }
-                Ok(())
-            })
-        }))
-        .build()
-        .map_err(|e| PluginError::internal(format!("failed to build pool: {e}")))?;
+    let pool = Pool::builder(SessionManager {
+        inner: manager,
+        registering: Default::default(),
+        sessions: Default::default(),
+    })
+    .max_size(size)
+    .runtime(Runtime::Tokio1)
+    .post_create(Hook::<SessionManager>::async_fn(move |client, _| {
+        let hook_info = hook_info.clone();
+        Box::pin(async move {
+            let server = bootstrap(client, None)
+                .await
+                .map_err(|e| HookError::message(e.message))?;
+            if let Ok(mut g) = hook_info.lock() {
+                *g = Some(server);
+            }
+            Ok(())
+        })
+    }))
+    .build()
+    .map_err(|e| PluginError::internal(format!("failed to build pool: {e}")))?;
     Ok(PoolEntry {
         pool,
         database: conn.database.clone(),
         info,
-        sessions,
     })
 }
 
 /// Return the live CockroachDB session IDs currently open in the existing
 /// [`PoolKind::Query`] and [`PoolKind::Metadata`] pools for `params`, without
 /// creating any new pool.
-pub fn live_connection_session_ids(params: &ConnectionParams) -> Result<Vec<String>, PluginError> {
+pub async fn live_connection_session_ids(
+    params: &ConnectionParams,
+) -> Result<Vec<String>, PluginError> {
     let settings = settings::get();
     let conn = Connection::resolve(params, &settings)?;
     let query_key = conn.pool_key(PoolKind::Query, settings.pool_max_size);
     let metadata_key = conn.pool_key(PoolKind::Metadata, settings.pool_max_size);
-    let map = pools()
-        .lock()
-        .map_err(|_| PluginError::internal("pool registry poisoned"))?;
+    let entries = {
+        let map = pools()
+            .lock()
+            .map_err(|_| PluginError::internal("pool registry poisoned"))?;
+        [query_key, metadata_key].map(|key| map.get(&key).cloned())
+    };
     let mut ids = Vec::new();
-    for key in [query_key, metadata_key] {
-        if let Some(entry) = map.get(&key) {
-            ids.extend(entry.live_session_ids());
-        }
+    for entry in entries.into_iter().flatten() {
+        ids.extend(entry.live_session_ids().await?);
     }
     Ok(ids)
 }

@@ -25,10 +25,10 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-use deadpool_postgres::{ClientWrapper, Object, StatementCache};
+use deadpool_postgres::{ClientWrapper, StatementCache};
 use serde_json::{Number, Value};
 
-use crate::client::{Connection, PoolKind};
+use crate::client::{Connection, Object, PoolKind};
 
 /// How long a pgwire cancel gets to stop the statement before the SQL
 /// fallback runs (10 x 50 ms).

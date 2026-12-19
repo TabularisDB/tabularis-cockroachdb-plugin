@@ -21,10 +21,9 @@
 //! The host sends no `session_id` with these calls, so there is never an open
 //! user transaction to join.
 
-use deadpool_postgres::Object;
 use serde_json::{json, Map, Value};
 
-use crate::client::{self, PoolKind};
+use crate::client::{self, Object, PoolKind};
 use crate::crud::{self, ColumnInfo, Columns, Statement};
 use crate::error::PluginError;
 use crate::handlers::query::QueryError;

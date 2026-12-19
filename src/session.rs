@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use deadpool_postgres::Object;
+use crate::client::Object;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 struct Pinned {

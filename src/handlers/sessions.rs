@@ -88,7 +88,7 @@ pub(crate) fn command_for_session(state: Option<&str>, query: Option<&str>) -> O
 }
 
 /// Filter out the observer session itself from `SHOW CLUSTER SESSIONS` and mark
-/// live Tabularis query-pool sessions for the selected connection as
+/// live Tabularis query and metadata sessions for the selected connection as
 /// `is_current: true`.
 pub(crate) fn finalize_sessions(
     sessions: Vec<ServerSession>,
@@ -130,8 +130,9 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
         .flatten()
         .and_then(|row| row.try_get::<_, String>(0).ok());
 
-    let current_session_ids = client::live_connection_session_ids(&conn).unwrap_or_default();
     let rows = db_client.query(LIST_SESSIONS_SQL, &[]).await?;
+    // The cluster can see sibling connections created while the query runs.
+    let current_session_ids = client::live_connection_session_ids(&conn).await?;
 
     let raw_sessions = rows
         .into_iter()

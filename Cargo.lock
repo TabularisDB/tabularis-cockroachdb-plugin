@@ -196,6 +196,7 @@ version = "2.0.1"
 dependencies = [
  "base64",
  "bytes",
+ "deadpool",
  "deadpool-postgres",
  "infer",
  "percent-encoding",

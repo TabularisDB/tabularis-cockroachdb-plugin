@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 base64 = "0.23.1"
 bytes = "1.12.1"
+deadpool = { version = "0.13.1", default-features = false, features = ["managed"] }
 deadpool-postgres = "0.15.0"
 infer = "0.22.0"
 percent-encoding = "2.3.2"

@@ -7,10 +7,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use deadpool_postgres::Object;
 use serde_json::{json, Value};
 
-use crate::client::{self, PoolKind};
+use crate::client::{self, Object, PoolKind};
 use crate::error::PluginError;
 use crate::introspection::{self as intro, ColumnRow, FkRow, IndexRow, RelKind, TableFilter};
 use crate::models::{inner_params, ConnectionParams};

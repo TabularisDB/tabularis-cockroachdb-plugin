@@ -14,11 +14,10 @@
 
 use std::time::Instant;
 
-use deadpool_postgres::Object;
 use serde_json::{json, Value};
 
 use crate::cancel;
-use crate::client::{self, Connection, PoolKind};
+use crate::client::{self, Connection, Object, PoolKind};
 use crate::error::{describe_pg_error, pg_sqlstate, PluginError};
 use crate::explain;
 use crate::extract;
