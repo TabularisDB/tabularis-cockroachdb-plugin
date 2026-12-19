@@ -4687,3 +4687,71 @@ fn a_new_tunnel_port_gets_its_own_pool() {
     assert_eq!(r["result"]["rows"], json!([[2]]), "{r}");
     stop_b.store(true, Ordering::SeqCst);
 }
+
+#[test]
+fn list_server_sessions_marks_other_metadata_sessions_current_and_excludes_observer() {
+    let Some(mut p) = Plugin::start() else { return };
+    let Some(mut external) = Plugin::start() else {
+        return;
+    };
+
+    // Open an external session in a separate plugin process and capture its session ID.
+    let ext_sid_resp = external.query("SHOW session_id");
+    let external_sid = ext_sid_resp["result"]["rows"][0][0]
+        .as_str()
+        .expect("external session_id")
+        .to_string();
+
+    // Fan out concurrent metadata calls on `p` so its metadata pool opens
+    // multiple live connections (at least two: the future observer plus sibling
+    // plugin-owned metadata sessions).
+    let burst = 8;
+    for _ in 0..burst {
+        p.send("list_server_sessions", json!({}));
+    }
+    for _ in 0..burst {
+        let resp = p
+            .recv(15)
+            .expect("concurrent list_server_sessions response");
+        assert!(
+            resp.get("result").is_some(),
+            "burst response failed: {resp}"
+        );
+    }
+
+    let listed = p.call("list_server_sessions", json!({}));
+    let sessions = listed["result"]
+        .as_array()
+        .expect("list_server_sessions result array");
+
+    // Observer session itself must not appear in the returned list.
+    assert!(
+        !sessions.iter().any(|s| s["query"]
+            .as_str()
+            .is_some_and(|q| q.contains("SHOW CLUSTER SESSIONS"))),
+        "observer session leaked into list: {sessions:?}"
+    );
+
+    // At least one sibling plugin-owned metadata session must be marked Current.
+    assert!(
+        sessions
+            .iter()
+            .any(|s| s["is_current"].as_bool() == Some(true)),
+        "expected at least one sibling metadata session marked is_current=true: {sessions:?}"
+    );
+
+    // External session must be present and NOT marked Current.
+    let ext_row = sessions
+        .iter()
+        .find(|s| {
+            s["id"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&external_sid))
+        })
+        .expect("external session must appear in list_server_sessions");
+    assert_eq!(
+        ext_row["is_current"],
+        json!(false),
+        "external session must not be marked is_current: {ext_row}"
+    );
+}

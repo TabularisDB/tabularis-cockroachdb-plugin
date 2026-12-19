@@ -130,7 +130,7 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
         .flatten()
         .and_then(|row| row.try_get::<_, String>(0).ok());
 
-    let current_query_ids = client::live_query_session_ids(&conn).unwrap_or_default();
+    let current_session_ids = client::live_connection_session_ids(&conn).unwrap_or_default();
     let rows = db_client.query(LIST_SESSIONS_SQL, &[]).await?;
 
     let raw_sessions = rows
@@ -162,7 +162,7 @@ async fn list_sessions_inner(params: &Value) -> Result<Value, PluginError> {
         })
         .collect();
 
-    let sessions = finalize_sessions(raw_sessions, observer_id.as_deref(), &current_query_ids);
+    let sessions = finalize_sessions(raw_sessions, observer_id.as_deref(), &current_session_ids);
     serde_json::to_value(sessions)
         .map_err(|e| PluginError::internal(format!("Failed to serialize sessions: {e}")))
 }

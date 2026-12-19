@@ -354,18 +354,23 @@ fn build_pool(conn: &Connection, kind: PoolKind, size: usize) -> Result<PoolEntr
 }
 
 /// Return the live CockroachDB session IDs currently open in the existing
-/// [`PoolKind::Query`] pool for `params`, without creating a new pool.
-pub fn live_query_session_ids(params: &ConnectionParams) -> Result<Vec<String>, PluginError> {
+/// [`PoolKind::Query`] and [`PoolKind::Metadata`] pools for `params`, without
+/// creating any new pool.
+pub fn live_connection_session_ids(params: &ConnectionParams) -> Result<Vec<String>, PluginError> {
     let settings = settings::get();
     let conn = Connection::resolve(params, &settings)?;
-    let key = conn.pool_key(PoolKind::Query, settings.pool_max_size);
+    let query_key = conn.pool_key(PoolKind::Query, settings.pool_max_size);
+    let metadata_key = conn.pool_key(PoolKind::Metadata, settings.pool_max_size);
     let map = pools()
         .lock()
         .map_err(|_| PluginError::internal("pool registry poisoned"))?;
-    Ok(map
-        .get(&key)
-        .map(|entry| entry.live_session_ids())
-        .unwrap_or_default())
+    let mut ids = Vec::new();
+    for key in [query_key, metadata_key] {
+        if let Some(entry) = map.get(&key) {
+            ids.extend(entry.live_session_ids());
+        }
+    }
+    Ok(ids)
 }
 
 /// Get (or create) the pool for these connection params.
