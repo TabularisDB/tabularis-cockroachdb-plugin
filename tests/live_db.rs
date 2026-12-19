@@ -2060,6 +2060,47 @@ fn quoted_enum_arrays_can_be_inserted_and_updated() {
 }
 
 #[test]
+fn scalar_enum_named_like_an_array_can_be_inserted_and_updated() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("CREATE SCHEMA IF NOT EXISTS live_scalar_enum");
+    p.query("DROP TABLE IF EXISTS live_scalar_enum.t");
+    p.query("DROP TYPE IF EXISTS live_scalar_enum.array_state");
+    let r = p.query("CREATE TYPE live_scalar_enum.array_state AS ENUM ('ok','pending')");
+    assert!(r.get("error").is_none(), "{r}");
+    let r = p.query(
+        "CREATE TABLE live_scalar_enum.t (id INT PRIMARY KEY, state live_scalar_enum.array_state)",
+    );
+    assert!(r.get("error").is_none(), "{r}");
+    // The catalog type CRUD looks up: a scalar enum, not an array type.
+    let rows = rows_of(
+        &mut p,
+        "SELECT crdb_sql_type::STRING FROM information_schema.columns \
+         WHERE table_schema = 'live_scalar_enum' AND table_name = 't' \
+         AND column_name = 'state'",
+    );
+    let reported = rows[0][0].as_str().unwrap();
+    assert!(reported.contains("array_state"), "{reported}");
+    assert!(!reported.ends_with("[]"), "{reported}");
+    let r = p.call(
+        "insert_record",
+        json!({"schema":"live_scalar_enum", "table":"t", "data":{"id":1,"state":"ok"}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    assert_eq!(
+        rows_of(&mut p, "SELECT state FROM live_scalar_enum.t"),
+        [json!(["ok"])]
+    );
+    let r = p.call("update_record", json!({"schema":"live_scalar_enum", "table":"t", "pk_map":{"id":1}, "col_name":"state", "new_val":"pending"}));
+    assert_eq!(r["result"], 1, "{r}");
+    assert_eq!(
+        rows_of(&mut p, "SELECT state FROM live_scalar_enum.t"),
+        [json!(["pending"])]
+    );
+    p.query("DROP TABLE live_scalar_enum.t");
+    p.query("DROP TYPE live_scalar_enum.array_state");
+}
+
+#[test]
 fn every_value_type_survives_an_insert_and_a_read_back() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("DROP TYPE IF EXISTS live_c8_mood");
