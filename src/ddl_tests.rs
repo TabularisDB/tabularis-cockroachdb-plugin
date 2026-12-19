@@ -51,6 +51,52 @@ fn blank_default_and_comment_mean_none() {
 }
 
 #[test]
+fn parsing_preserves_nonblank_comment_whitespace() {
+    let c = ColumnDef::from_value(&json!({
+        "name": "note", "data_type": "STRING", "comment": "  first line\nsecond line  \n"
+    }))
+    .unwrap();
+    assert_eq!(c.comment.as_deref(), Some("  first line\nsecond line  \n"));
+
+    let blank = ColumnDef::from_value(&json!({
+        "name": "note", "data_type": "STRING", "comment": " \n  "
+    }))
+    .unwrap();
+    assert_eq!(blank.comment, None);
+}
+
+#[test]
+fn padded_comment_survives_create_add_and_alter_sql() {
+    let padded = ColumnDef::from_value(&json!({
+        "name": "note", "data_type": "STRING", "comment": "  it's here  \n"
+    }))
+    .unwrap();
+    let expected = "COMMENT ON COLUMN \"s\".\"t\".\"note\" IS '  it''s here  \n'";
+    let create = build_create_table("s", "t", &[pk(col("id", "INT8")), padded.clone()]).unwrap();
+    assert!(create.iter().any(|sql| sql == expected), "{create:?}");
+    let add = build_add_column("s", "t", &padded, &[]).unwrap();
+    assert!(add.iter().any(|sql| sql == expected), "{add:?}");
+
+    let old = ColumnDef::from_value(&json!({
+        "name": "note", "data_type": "STRING", "comment": "it's here"
+    }))
+    .unwrap();
+    assert_eq!(
+        build_alter_column("s", "t", &old, &padded).unwrap(),
+        vec![expected]
+    );
+
+    let removed = ColumnDef::from_value(&json!({
+        "name": "note", "data_type": "STRING", "comment": ""
+    }))
+    .unwrap();
+    assert_eq!(
+        build_alter_column("s", "t", &padded, &removed).unwrap(),
+        vec!["COMMENT ON COLUMN \"s\".\"t\".\"note\" IS NULL"]
+    );
+}
+
+#[test]
 fn rejects_a_column_without_a_name_or_type() {
     assert!(ColumnDef::from_value(&json!({"data_type": "INT8"})).is_err());
     assert!(ColumnDef::from_value(&json!({"name": "a"})).is_err());

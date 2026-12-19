@@ -58,6 +58,12 @@ fn non_empty(v: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+fn non_blank_comment(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
 impl ColumnDef {
     pub fn from_value(v: &Value) -> Result<Self, PluginError> {
         let obj = v
@@ -78,7 +84,7 @@ impl ColumnDef {
             is_pk: flag("is_pk", false),
             is_auto_increment: flag("is_auto_increment", false),
             default_value: non_empty(obj.get("default_value")),
-            comment: non_empty(obj.get("comment")),
+            comment: non_blank_comment(obj.get("comment")),
         })
     }
 }
