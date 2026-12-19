@@ -85,14 +85,22 @@ impl ColumnDef {
 
 // ---- validating free-form text ------------------------------------------------
 
-/// A type such as `INT8`, `VARCHAR(255)`, `DECIMAL(10,2)`, `STRING[]` or an
-/// enum name (`app.mood`, `"my type"`). Only the characters those need are
-/// accepted, with balanced parentheses and quotes.
+/// A type such as `INT8`, `VARCHAR(255)`, `DECIMAL(10,2)`, `STRING[]`, an
+/// enum name (`app.mood`, `"my type"`) or a collated string
+/// (`STRING COLLATE "en-US"`). Only the characters those need are
+/// accepted, with balanced parentheses and quotes. Hyphens and `@` are
+/// allowed only inside a quoted identifier (locale names), never outside.
 pub fn check_type(raw: &str) -> Result<String, PluginError> {
     let t = raw.trim();
+    let mut in_quotes = false;
     let ok_chars = t.chars().all(|c| {
+        if c == '"' {
+            in_quotes = !in_quotes;
+            return true;
+        }
         c.is_ascii_alphanumeric()
-            || matches!(c, ' ' | '_' | '(' | ')' | ',' | '[' | ']' | '.' | '"')
+            || matches!(c, ' ' | '_' | '(' | ')' | ',' | '[' | ']' | '.')
+            || (in_quotes && matches!(c, '-' | '@'))
     });
     let mut depth = 0i32;
     for c in t.chars() {
