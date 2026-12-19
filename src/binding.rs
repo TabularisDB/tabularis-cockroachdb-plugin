@@ -92,7 +92,13 @@ enum Kind {
 
 fn kind_of(column_type: &str) -> Kind {
     let upper = column_type.trim().to_ascii_uppercase();
-    if upper.ends_with("[]") || upper.starts_with("ARRAY") {
+    // Only actual array syntax counts: a scalar type whose name merely
+    // begins with `array` (e.g. an enum named `array_state`) is not an array.
+    if upper.ends_with("[]")
+        || upper.ends_with(" ARRAY")
+        || upper == "ARRAY"
+        || upper.starts_with("ARRAY<")
+    {
         return Kind::Array;
     }
     let base = upper.split('(').next().unwrap_or("").trim();
