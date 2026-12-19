@@ -136,6 +136,13 @@ async fn dispatch(method: &str, id: Value, params: Value) -> Value {
         "drop_index" => handlers::ddl::drop_index(id, &params).await,
         "drop_foreign_key" => handlers::ddl::drop_foreign_key(id, &params).await,
 
+        // Server sessions.
+        "list_server_sessions" => handlers::sessions::list_server_sessions(id, &params).await,
+        "cancel_server_session" => handlers::sessions::cancel_server_session(id, &params).await,
+        "terminate_server_session" => {
+            handlers::sessions::terminate_server_session(id, &params).await
+        }
+
         other => not_implemented(id, other),
     }
 }
