@@ -118,10 +118,58 @@ pub fn check_type(raw: &str) -> Result<String, PluginError> {
         || !ok_chars
         || depth != 0
         || !t.matches('"').count().is_multiple_of(2)
+        || !valid_collation(t)
     {
         return Err(invalid(format!("'{raw}' is not a valid column type")));
     }
     Ok(t.to_string())
+}
+
+/// A `COLLATE` clause, when present, must end the declaration with exactly
+/// one locale identifier: quoted (`"en-US"`, hyphens and `@` allowed) or
+/// plain (`en`). Anything after the locale (`STRING COLLATE "en-US" extra`)
+/// is a trailing token the generator would otherwise splice into the column
+/// definition, so it is rejected. Types without `COLLATE` pass unchanged.
+fn valid_collation(t: &str) -> bool {
+    // Find COLLATE as a whole word outside any quoted identifier.
+    let bytes = t.as_bytes();
+    let mut in_quotes = false;
+    let mut at = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => in_quotes = !in_quotes,
+            _ if !in_quotes
+                && t[i..].len() >= 7
+                && t[i..i + 7].eq_ignore_ascii_case("collate")
+                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+                && (i + 7 == bytes.len()
+                    || !(bytes[i + 7].is_ascii_alphanumeric() || bytes[i + 7] == b'_')) =>
+            {
+                at = Some(i);
+                break;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(at) = at else { return true };
+    if t[..at].trim().is_empty() {
+        return false;
+    }
+    let locale = t[at + 7..].trim();
+    if let Some(inner) = locale.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        !inner.is_empty()
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '@' | '_' | '.'))
+    } else {
+        !locale.is_empty()
+            && locale
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && locale.chars().next().is_some_and(|c| !c.is_ascii_digit())
+    }
 }
 
 /// A default expression (`now()`, `'new'`, `gen_random_uuid()`, `(a + 1)`). It

@@ -2584,6 +2584,44 @@ fn a_created_table_has_what_was_asked_for() {
 }
 
 #[test]
+fn collated_string_columns_are_created_and_malformed_types_are_refused() {
+    let Some(mut p) = Plugin::start() else { return };
+    drop_tables(&mut p, &["live_collation"]);
+    // The generator preserves both the quoted hyphenated locale and the
+    // ordinary one, and the generated DDL executes as-is.
+    let reply = p.call(
+        "get_create_table_sql",
+        json!({"schema": "public", "table_name": "live_collation", "columns": [
+            {"name": "id", "data_type": "INT8", "is_nullable": false, "is_pk": true},
+            {"name": "b", "data_type": "STRING COLLATE \"en-US\"", "is_nullable": true, "is_pk": false},
+            {"name": "c", "data_type": "STRING COLLATE en", "is_nullable": true, "is_pk": false}]}),
+    );
+    let generated = reply["result"][0].as_str().unwrap_or_default().to_string();
+    assert!(generated.contains("STRING COLLATE \"en-US\""), "{reply}");
+    assert!(generated.contains("STRING COLLATE en"), "{reply}");
+    run_statements(&mut p, &reply);
+    let shown = rows_of(&mut p, "SHOW CREATE TABLE live_collation")[0][1]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(shown.contains("en-US"), "{shown}");
+    // Malformed declarations are a validation error through the RPC, not SQL.
+    for bad_type in [
+        "STRING COLLATE \"en-US\" extra",
+        "STRING COLLATE en-US",
+        "STRING COLLATE \"en-US\"; DROP TABLE live_collation",
+    ] {
+        let r = p.call(
+            "get_create_table_sql",
+            json!({"schema": "public", "table_name": "live_collation_bad", "columns": [
+                {"name": "b", "data_type": bad_type, "is_nullable": true, "is_pk": false}]}),
+        );
+        assert_eq!(r["error"]["code"], -32602, "{bad_type}: {r}");
+    }
+    drop_tables(&mut p, &["live_collation"]);
+}
+
+#[test]
 fn serial_and_composite_keys_and_the_no_key_warning() {
     let Some(mut p) = Plugin::start() else { return };
     drop_tables(&mut p, &["live_d2", "live_d2b", "live_d2c"]);

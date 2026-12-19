@@ -96,6 +96,12 @@ fn rejects_types_that_could_carry_sql() {
         "INT8/*",
         "STRING COLLATE en-US",
         "STRING COLLATE \"en-US\"; DROP TABLE x",
+        "STRING COLLATE \"en-US\" extra",
+        "STRING COLLATE en extra",
+        "STRING COLLATE \"\"",
+        "STRING COLLATE",
+        "COLLATE \"en-US\"",
+        "STRING COLLATE \"en-US\" COLLATE en",
         &"X".repeat(300),
     ] {
         assert!(check_type(t).is_err(), "{t:?}");
@@ -182,6 +188,32 @@ fn create_table_names_the_primary_key_constraint_after_the_table() {
         sql,
         ["CREATE TABLE \"app\".\"users\" (\n  \"id\" UUID NOT NULL DEFAULT gen_random_uuid(),\n  \"name\" STRING NOT NULL,\n  \"created_at\" TIMESTAMPTZ NOT NULL DEFAULT now(),\n  CONSTRAINT \"users_pkey\" PRIMARY KEY (\"id\")\n)"]
     );
+}
+
+#[test]
+fn create_table_preserves_collated_string_types_and_rejects_trailing_tokens() {
+    let sql = build_create_table(
+        "public",
+        "audit_collation",
+        &[
+            pk(col("id", "INT8")),
+            col("b", "STRING COLLATE \"en-US\""),
+            col("c", "STRING COLLATE en"),
+        ],
+    )
+    .unwrap();
+    assert!(
+        sql[0].contains("\"b\" STRING COLLATE \"en-US\""),
+        "{}",
+        sql[0]
+    );
+    assert!(sql[0].contains("\"c\" STRING COLLATE en"), "{}", sql[0]);
+    assert!(err(build_create_table(
+        "public",
+        "audit_collation",
+        &[col("b", "STRING COLLATE \"en-US\" extra")],
+    ))
+    .contains("not a valid column type"));
 }
 
 #[test]
