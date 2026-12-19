@@ -73,6 +73,9 @@ fn accepts_the_types_the_editor_offers() {
         "DOUBLE PRECISION",
         "BIT(8)",
         "  INT4 ",
+        "STRING COLLATE \"en-US\"",
+        "VARCHAR(20) COLLATE \"de-DE-u-co-phonebk\"",
+        "STRING COLLATE en",
     ] {
         assert!(check_type(t).is_ok(), "{t}");
     }
@@ -91,6 +94,8 @@ fn rejects_types_that_could_carry_sql() {
         "\"open",
         "A'B",
         "INT8/*",
+        "STRING COLLATE en-US",
+        "STRING COLLATE \"en-US\"; DROP TABLE x",
         &"X".repeat(300),
     ] {
         assert!(check_type(t).is_err(), "{t:?}");
