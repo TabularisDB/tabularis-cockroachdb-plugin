@@ -167,6 +167,34 @@ fn enum_binds_as_text_with_a_cast() {
 }
 
 #[test]
+fn scalar_enum_named_like_an_array_binds_as_scalar() {
+    // A scalar enum whose name begins with `array` is not an array column.
+    for name in ["array_state", "arraystatus", "Array_Type", "mood"] {
+        let quoted = quote_enum_type("public", &name.to_ascii_lowercase());
+        let o = BindOptions {
+            column_type: Some(name),
+            enum_type: Some(&quoted),
+            ..Default::default()
+        };
+        let b = bind_value(json!("ok"), 1, &o).unwrap();
+        assert_eq!(
+            b.sql,
+            format!("CAST($1 AS \"public\".\"{}\")", name.to_ascii_lowercase()),
+            "{name}"
+        );
+    }
+    // A real array of such an enum still gets the array cast.
+    let o = BindOptions {
+        column_type: Some("array_state[]"),
+        enum_type: Some("\"public\".\"array_state\""),
+        ..Default::default()
+    };
+    let b = bind_value(json!(["ok"]), 1, &o).unwrap();
+    assert_eq!(b.sql, "CAST($1 AS \"public\".\"array_state\"[])");
+    assert_eq!(wire(&b), br#"{"ok"}"#);
+}
+
+#[test]
 fn enum_type_name_is_validated() {
     let bad = BindOptions {
         enum_type: Some("mood); DROP TABLE x; --"),
