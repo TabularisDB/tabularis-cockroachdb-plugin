@@ -268,7 +268,13 @@ async fn update(params: &Value) -> Result<u64, PluginError> {
         .and_then(Value::as_str)
         .filter(|c| !c.is_empty())
         .ok_or_else(|| PluginError::invalid_params("missing parameter 'col_name'"))?;
-    let new_val = params.get("new_val").cloned().unwrap_or(Value::Null);
+    // An absent `new_val` is an incomplete request, not a request to clear the
+    // cell: only an explicit JSON `null` writes SQL NULL. Checked before any
+    // connection is made, so an incomplete request changes nothing.
+    let new_val = params
+        .get("new_val")
+        .cloned()
+        .ok_or_else(|| PluginError::invalid_params("missing parameter 'new_val'"))?;
     let pk_map = pk_map_param(params)?;
     let prep = prepare(&target).await?;
     let stmt = crud::build_update(
@@ -305,3 +311,7 @@ async fn delete(params: &Value) -> Result<u64, PluginError> {
         .await
         .map_err(query_error)
 }
+
+#[cfg(test)]
+#[path = "crud_tests.rs"]
+mod tests;

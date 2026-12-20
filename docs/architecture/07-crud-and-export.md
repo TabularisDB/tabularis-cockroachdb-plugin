@@ -26,6 +26,10 @@ The host's real contract, which differs from the plugin guide:
 | `update_record` | `table`, `pk_map`, `col_name`, `new_val`, `schema`, `max_blob_size` | number of affected rows |
 | `delete_record` | `table`, `pk_map`, `schema` | number of affected rows |
 
+`new_val` is required: an explicit `null` writes SQL NULL, and an
+`update_record` without it is refused with `-32602` before anything is
+written.
+
 `pk_map` maps every key column to its value, so composite keys work. The reply
 is a number: the host rejects `null`, which is why the statements do not use
 `RETURNING *` (the host has nowhere to put the returned row).

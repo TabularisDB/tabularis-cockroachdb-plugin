@@ -1658,6 +1658,62 @@ fn crud_round_trip_with_a_big_int8_key_sent_as_a_string() {
     p.query("DROP TABLE live_c1");
 }
 
+/// An `update_record` without `new_val` is refused and changes nothing; an
+/// explicit `null` still clears the cell, values that are false-like in JSON
+/// are written as given, and the DEFAULT sentinel still works (#136).
+#[test]
+fn update_record_requires_new_val() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_update_new_val";
+    fresh_table(
+        &mut p,
+        table,
+        "id INT PRIMARY KEY, note STRING DEFAULT 'dflt', n INT, b BOOL",
+    );
+    let r = p.query(&format!(
+        "INSERT INTO {table} VALUES (1, 'keep', 5, true), (2, 'keep', 5, true)"
+    ));
+    assert!(r.get("error").is_none(), "{r}");
+    let row_1 = |p: &mut Plugin| {
+        rows_of(p, &format!("SELECT note, n, b FROM {table} WHERE id = 1"))[0].clone()
+    };
+
+    let r = p.call(
+        "update_record",
+        json!({"table":table, "pk_map":{"id":1}, "col_name":"note"}),
+    );
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    assert_eq!(
+        rows_of(&mut p, &format!("SELECT id, note FROM {table} ORDER BY id")),
+        vec![json!([1, "keep"]), json!([2, "keep"])]
+    );
+
+    for (col, new_val, expected) in [
+        ("note", json!(null), json!([null, 5, true])),
+        ("note", json!("written"), json!(["written", 5, true])),
+        ("note", json!(""), json!(["", 5, true])),
+        ("n", json!(0), json!(["", 0, true])),
+        ("b", json!(false), json!(["", 0, false])),
+        ("note", json!("__USE_DEFAULT__"), json!(["dflt", 0, false])),
+    ] {
+        let r = p.call(
+            "update_record",
+            json!({"table":table, "pk_map":{"id":1}, "col_name":col, "new_val":new_val}),
+        );
+        assert_eq!(r["result"], 1, "{col} = {new_val}: {r}");
+        assert_eq!(row_1(&mut p), expected, "{col} = {new_val}");
+    }
+    assert_eq!(
+        rows_of(
+            &mut p,
+            &format!("SELECT note, n, b FROM {table} WHERE id = 2")
+        )[0],
+        json!(["keep", 5, true]),
+        "the other row is untouched"
+    );
+    p.query(&format!("DROP TABLE {table}"));
+}
+
 #[test]
 fn collated_values_and_primary_keys_are_bound_as_text() {
     let Some(mut p) = Plugin::start() else { return };
