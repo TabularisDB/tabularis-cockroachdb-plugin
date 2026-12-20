@@ -335,17 +335,32 @@ pub async fn execute_query(id: Value, params: &Value) -> Value {
     }
 }
 
-pub async fn execute_query_batch(id: Value, params: &Value) -> Value {
-    let conn = ConnectionParams::from_value(inner_params(params));
-    let queries: Vec<String> = params
+/// Validate the complete batch before connecting or executing anything.
+/// Dropping a malformed entry would shift statement positions and could
+/// still commit the remaining writes, so it is an invalid-params error.
+fn parse_batch_queries(params: &Value) -> Result<Vec<String>, String> {
+    let entries = params
         .get("queries")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
+        .ok_or_else(|| "queries must be an array of strings".to_string())?;
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            entry
+                .as_str()
+                .map(String::from)
+                .ok_or_else(|| format!("queries[{index}] must be a string"))
         })
-        .unwrap_or_default();
+        .collect()
+}
+
+pub async fn execute_query_batch(id: Value, params: &Value) -> Value {
+    let queries = match parse_batch_queries(params) {
+        Ok(queries) => queries,
+        Err(message) => return error_response(id, -32602, &message),
+    };
+    let conn = ConnectionParams::from_value(inner_params(params));
     let schema = params.get("schema").and_then(Value::as_str);
     let session_id = params.get("session_id").and_then(Value::as_str);
 
@@ -490,3 +505,7 @@ pub async fn explain_query(id: Value, params: &Value) -> Value {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod tests;
