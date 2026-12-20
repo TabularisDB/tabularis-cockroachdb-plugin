@@ -2604,7 +2604,11 @@ fn collated_string_columns_are_created_and_malformed_types_are_refused() {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    assert!(shown.contains("en-US"), "{shown}");
+    // v24.3 renders the locale as en_US in SHOW CREATE TABLE.
+    assert!(
+        shown.contains("en-US") || shown.contains("en_US"),
+        "{shown}"
+    );
     // Malformed declarations are a validation error through the RPC, not SQL.
     for bad_type in [
         "STRING COLLATE \"en-US\" extra",
