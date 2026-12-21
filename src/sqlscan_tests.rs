@@ -142,3 +142,24 @@ fn empty_and_whitespace_only_input() {
     assert!(scan("").tokens.is_empty());
     assert!(scan("  \n\t ").tokens.is_empty());
 }
+
+#[test]
+fn non_ascii_and_dollar_stay_inside_an_identifier() {
+    let words = |sql: &str| -> Vec<String> {
+        scan(sql)
+            .tokens
+            .into_iter()
+            .filter_map(|t| match t.kind {
+                Kind::Word(w) => Some(w),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(words("WITH café AS x"), ["WITH", "CAFé", "AS", "X"]);
+    assert_eq!(words("a$b _c$$ 数据"), ["A$B", "_C$$", "数据"]);
+    // `$` after an identifier does not open a dollar quote ...
+    assert!(scan("SELECT a$$ FROM t").complete);
+    // ... while a free-standing tag still does, ASCII or not.
+    assert!(scan("SELECT $é$ ( ; $é$").complete);
+    assert!(!scan("SELECT $é$ never closed").complete);
+}
