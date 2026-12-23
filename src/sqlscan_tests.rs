@@ -157,6 +157,8 @@ fn non_ascii_and_dollar_stay_inside_an_identifier() {
     };
     assert_eq!(words("WITH café AS x"), ["WITH", "CAFé", "AS", "X"]);
     assert_eq!(words("a$b _c$$ 数据"), ["A$B", "_C$$", "数据"]);
+    // Unicode whitespace separates words.
+    assert_eq!(words("a\u{00a0}AS é\u{3000}b"), ["A", "AS", "é", "B"]);
     // `$` after an identifier does not open a dollar quote ...
     assert!(scan("SELECT a$$ FROM t").complete);
     // ... while a free-standing tag still does, ASCII or not.

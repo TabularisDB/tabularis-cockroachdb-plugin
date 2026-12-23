@@ -43,10 +43,11 @@ pub struct Scan {
 }
 
 /// Identifier characters as CockroachDB lexes them: ASCII letters and digits,
-/// `_`, and every non-ASCII character (`café`). `$` is not listed here because
-/// it may continue an identifier but not a dollar-quote tag.
+/// `_`, and non-ASCII characters (`café`). Unicode whitespace is left out so it
+/// always separates words, as in `scan`. `$` is not listed here because it may
+/// continue an identifier but not a dollar-quote tag.
 fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii()
+    c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && !c.is_whitespace())
 }
 
 pub fn scan(sql: &str) -> Scan {

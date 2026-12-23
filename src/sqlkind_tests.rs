@@ -402,3 +402,18 @@ fn unicode_and_dollar_cte_names_are_classified() {
         assert!(with_ctes_require_top_level(&write_body), "{write_body}");
     }
 }
+
+#[test]
+fn unicode_whitespace_after_a_cte_name_is_a_separator() {
+    for space in ['\u{00a0}', '\u{2003}', '\u{3000}'] {
+        for name in ["a", "café"] {
+            let sql = format!("WITH {name}{space}AS (SELECT 1) SELECT * FROM {name}");
+            assert_eq!(
+                with_main_keyword(&sql).as_deref(),
+                Some("SELECT"),
+                "{sql:?}"
+            );
+            assert!(supports_trailing_limit(&sql), "{sql:?}");
+        }
+    }
+}
