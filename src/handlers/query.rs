@@ -98,9 +98,16 @@ async fn exec_once(
     // Pagination rewrites the SQL, so it applies only to statements that read
     // and whose text can be rewritten safely (see `utils::pagination`). Anything
     // else is capped on this side instead.
-    let page_sql = limit
-        .filter(|_| sqlkind::supports_trailing_limit(query))
-        .and_then(|l| paginate_query(query, l, page).map(|sql| (sql, l)));
+    let page_sql = if let Some(size) = limit.filter(|_| sqlkind::supports_trailing_limit(query)) {
+        paginate_query(query, size, page)
+            .map_err(|message| QueryError {
+                message: message.to_owned(),
+                sqlstate: None,
+            })?
+            .map(|sql| (sql, size))
+    } else {
+        None
+    };
     let paginated = page_sql.is_some();
     let (sql, page_size) = page_sql.unwrap_or_else(|| (query.to_string(), 0));
     let manual_limit = if paginated { None } else { limit };
@@ -277,19 +284,21 @@ async fn run_batch(
     Ok((results, in_transaction))
 }
 
-fn limit_param(params: &Value) -> Option<u32> {
-    params
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|v| v.min(u64::from(u32::MAX)) as u32)
-}
-
-fn page_param(params: &Value) -> u32 {
-    params
-        .get("page")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .clamp(1, u64::from(u32::MAX)) as u32
+fn pagination_params(params: &Value) -> Result<(Option<u32>, u32), PluginError> {
+    // Clamping either field would send distinct requests to the same page.
+    let read = |name: &str| {
+        let Some(Value::Number(value)) = params.get(name) else {
+            return Ok(None);
+        };
+        let number = value.as_u64().and_then(|n| u32::try_from(n).ok());
+        number.map(Some).ok_or_else(|| {
+            PluginError::invalid_params(format!(
+                "{name} must be an integer between 0 and {}",
+                u32::MAX
+            ))
+        })
+    };
+    Ok((read("limit")?, read("page")?.unwrap_or(1).max(1)))
 }
 
 pub async fn execute_query(id: Value, params: &Value) -> Value {
@@ -298,18 +307,12 @@ pub async fn execute_query(id: Value, params: &Value) -> Value {
     let schema = params.get("schema").and_then(Value::as_str);
     let session_id = params.get("session_id").and_then(Value::as_str);
     let queries = [query.to_string()];
+    let (limit, page) = match pagination_params(params) {
+        Ok(bounds) => bounds,
+        Err(e) => return error_response(id, e.code, &e.message),
+    };
 
-    match run_batch(
-        &conn,
-        &queries,
-        limit_param(params),
-        page_param(params),
-        schema,
-        session_id,
-        &id,
-    )
-    .await
-    {
+    match run_batch(&conn, &queries, limit, page, schema, session_id, &id).await {
         Ok((mut results, in_transaction)) => {
             let statement = results.pop().unwrap_or(Value::Null);
             let error = statement
@@ -348,18 +351,12 @@ pub async fn execute_query_batch(id: Value, params: &Value) -> Value {
         .unwrap_or_default();
     let schema = params.get("schema").and_then(Value::as_str);
     let session_id = params.get("session_id").and_then(Value::as_str);
+    let (limit, page) = match pagination_params(params) {
+        Ok(bounds) => bounds,
+        Err(e) => return error_response(id, e.code, &e.message),
+    };
 
-    match run_batch(
-        &conn,
-        &queries,
-        limit_param(params),
-        page_param(params),
-        schema,
-        session_id,
-        &id,
-    )
-    .await
-    {
+    match run_batch(&conn, &queries, limit, page, schema, session_id, &id).await {
         // Only a session-aware call gets the richer shape; a host that sent no
         // session_id still receives the bare array it expects.
         Ok((results, in_transaction)) => match session_id {
@@ -490,3 +487,7 @@ pub async fn explain_query(id: Value, params: &Value) -> Value {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod tests;

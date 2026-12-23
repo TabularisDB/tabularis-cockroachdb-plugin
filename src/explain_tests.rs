@@ -201,6 +201,34 @@ fn subquery_plan_keeps_every_branch() {
 }
 
 #[test]
+fn an_at_sign_in_a_table_attribute_is_not_split_unless_it_is_unambiguous() {
+    let relation = |table: &str| {
+        let plan = parse_plan(&lines(&format!("• scan\n  table: {table}"))).unwrap();
+        (
+            plan.root.relation.clone(),
+            plan.root.extra.get("index").cloned(),
+        )
+    };
+    // The ordinary `table@index` form fills both fields.
+    assert_eq!(
+        relation("users@users_pkey"),
+        (Some("users".into()), Some(json!("users_pkey")))
+    );
+    // An `@` in the table name and in the index name makes the split ambiguous:
+    // the raw attribute is kept as the relation and no index is reported.
+    assert_eq!(
+        relation("orders@2026@orders@2026_pkey"),
+        (Some("orders@2026@orders@2026_pkey".into()), None)
+    );
+    assert_eq!(
+        relation("users@my@index"),
+        (Some("users@my@index".into()), None)
+    );
+    // A name without an `@` has no index.
+    assert_eq!(relation("users"), (Some("users".into()), None));
+}
+
+#[test]
 fn several_top_level_trees_get_a_synthetic_root() {
     let plan = parse_plan(&lines(
         "• scan\n  table: a@a_pkey\n\n• scan\n  table: b@b_pkey",

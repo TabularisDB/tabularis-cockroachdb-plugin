@@ -27,8 +27,8 @@ jobs:
           ref: refs/heads/main
 
       # Classify the PR title's Conventional Commits type + breaking-change
-      # flag into a version-bump class. Requires the prerelease:* label to
-      # know which channel (alpha/beta/rc/stable) to suggest — see README's
+      # flag into a version-bump class. Defaults the release channel to stable;
+      # prerelease:* labels opt into alpha/beta/rc — see README's
       # "Contributing: PR Titles & Versioning" for the full convention.
       - name: Classify PR title and resolve prerelease channel
         id: classify
@@ -61,10 +61,7 @@ jobs:
           [ "$BREAKING" = true ] && CLASS=major
 
           CHANNEL=$(echo "$PR_LABELS" | jq -r '[.[] | select(.name | startswith("prerelease:")) | .name][0] // ""' | sed 's/^prerelease://')
-          if [ -z "$CHANNEL" ]; then
-            echo "::error::No prerelease:alpha|beta|rc|stable label found on this PR. Add one so the version suggestion knows which channel to target — see README's 'Contributing: PR Titles & Versioning'."
-            exit 1
-          fi
+          CHANNEL=${CHANNEL:-stable}
           case "$CHANNEL" in
             alpha|beta|rc|stable) ;;
             *) echo "::error::Unrecognized prerelease label value '$CHANNEL' — expected alpha, beta, rc, or stable."; exit 1 ;;

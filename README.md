@@ -32,7 +32,7 @@ wire protocol, but its catalog, type system, DDL, transaction model, and
 `EXPLAIN` output differ from PostgreSQL in ways that a plain PostgreSQL driver
 gets wrong. This plugin handles those differences natively.
 
-> **Status: stable (`2.0.1`).** Connecting (including TLS and certificate
+> **Status: stable (`2.0.2`).** Connecting (including TLS and certificate
 > auth), browsing the schema, running queries with cancellation and retries,
 > editing rows, managing tables, columns, indexes, foreign keys and views,
 > materialized views, `EXPLAIN` / `EXPLAIN ANALYZE` as visual plans, and
@@ -338,10 +338,9 @@ PR titles must follow [Conventional Commits](https://www.conventionalcommits.org
 change). CI enforces this on every PR. Add a `BREAKING CHANGE:` footer to the
 PR description for breaking changes that don't fit in the title.
 
-Every PR also needs exactly one `prerelease:alpha`, `prerelease:beta`,
-`prerelease:rc`, or `prerelease:stable` label, so CI knows which release
-channel to target when it suggests the next version. Use `prerelease:stable`
-for normal changes; `alpha`, `beta` or `rc` are for preview builds of the next
+Version suggestions use the `stable` release channel by default, so no
+prerelease label is needed for normal changes. Add `prerelease:alpha`,
+`prerelease:beta`, or `prerelease:rc` to target a preview build of the next
 version.
 
 | PR title type | Version impact |

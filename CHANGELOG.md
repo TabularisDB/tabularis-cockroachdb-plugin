@@ -13,9 +13,22 @@ release workflow publishes that section as the GitHub release notes.
 
 - Paginate queries whose unquoted CTE names contain non-ASCII characters or
   `$`. They were not recognized, so every page returned the first rows (#141).
+
+## [2.0.2] - 2026-12-22
+
+### Changed
+
+- Update Tokio to 1.54.2 and rustls to 0.23.49 (#121, #122).
+
+### Fixed
+
+- Connect to the database named exactly as given. Surrounding spaces were
+  trimmed, so `" db "` silently reached `db` when both existed (#134).
 - Put the `BC` era after the time and zone of `TIMESTAMP` and `TIMESTAMPTZ`
   values before the common era, instead of inside the date-time separator
   (`0001-01-01T00:00:00 BC`, not `0001-01-01 BCT00:00:00`) (#125).
+- Keep a Visual Explain `table` attribute whole when it contains more than one
+  `@`, instead of splitting it into a wrong relation and index (#118).
 
 ## [2.0.1] - 2026-12-15
 

@@ -26,14 +26,22 @@
 //! `None` means the statement cannot be rewritten safely (for example, a
 //! data-modifying CTE that needs to stay at the top level); the caller then
 //! caps the rows on its own side instead of changing the SQL.
+//! An out-of-range offset is an error. Falling back to a client-side cap
+//! would return the first page instead of the requested one.
 
 use crate::sqlscan::{scan, Kind, Token};
 
-/// Compute the SQL LIMIT and OFFSET for a given page and page size.
-/// Pages are 1-indexed.
-pub fn limit_offset(page: u32, page_size: u32) -> (u32, u32) {
-    let offset = page.saturating_sub(1).saturating_mul(page_size);
-    (page_size, offset)
+type PageSql = Result<Option<String>, &'static str>;
+
+const OFFSET_OUT_OF_RANGE: &str =
+    "Pagination OFFSET exceeds CockroachDB's maximum of 9223372036854775807";
+
+/// CockroachDB evaluates OFFSET as a signed 64-bit integer. The host
+/// numbers pages from one, with zero treated as the first page.
+fn page_offset(page: u32, page_size: u32) -> Result<i64, &'static str> {
+    i64::from(page.saturating_sub(1))
+        .checked_mul(i64::from(page_size))
+        .ok_or(OFFSET_OUT_OF_RANGE)
 }
 
 /// The code tokens of a statement (comments dropped) and how many of them
@@ -108,79 +116,87 @@ fn starts_with_parenthesized_select(tokens: &[Token]) -> bool {
 
 /// Form 1: the statement with its own trailing `LIMIT n` / `OFFSET n`
 /// replaced by this page's clause.
-pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> Option<String> {
-    let (code, mut cut) = code_tokens(query)?;
+pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql {
+    let Some((code, mut cut)) = code_tokens(query) else {
+        return Ok(None);
+    };
     // The main SELECT may also be grouped after a WITH clause. Its bounds
     // belong to the inner query, so apply the page outside the statement.
     if starts_with_parenthesized_select(&code[..cut])
         || (matches!(code.first().map(|t| &t.kind), Some(Kind::Word(w)) if w == "WITH")
             && crate::sqlkind::with_parenthesized_main(query))
     {
-        return None;
+        return Ok(None);
     }
 
     // Trailing `LIMIT n` and `OFFSET n`, in either order, each at most once.
-    let (mut user_limit, mut user_offset) = (None::<u32>, None::<u32>);
+    let (mut user_limit, mut user_offset) = (None, None);
     while cut >= 2 {
         let (Kind::Word(keyword), Some(number)) =
             (&code[cut - 2].kind, digits(&code[cut - 1].kind))
         else {
             break;
         };
-        let slot = match keyword.as_str() {
-            "LIMIT" => &mut user_limit,
-            "OFFSET" => &mut user_offset,
+        match keyword.as_str() {
+            "LIMIT" if user_limit.is_none() => {
+                let Ok(limit) = number.parse::<u32>() else {
+                    return Ok(None);
+                };
+                user_limit = Some(i64::from(limit));
+            }
+            "OFFSET" if user_offset.is_none() => {
+                user_offset = Some(number.parse::<i64>().map_err(|_| OFFSET_OUT_OF_RANGE)?);
+            }
             _ => break,
-        };
-        if slot.is_some() {
-            break;
         }
-        // A value too large for u32 cannot be combined with the page offset.
-        *slot = Some(number.parse().ok()?);
         cut -= 2;
     }
 
     // Anything limit-like left at the top level is a form we cannot read.
     if cut == 0 || has_top_level_limit_keyword(&code[..cut]) {
-        return None;
+        return Ok(None);
     }
     let base = &query[..code[cut - 1].end];
 
-    let page_offset = limit_offset(page, page_size).1;
-    let fetch_count = match user_limit {
-        Some(user) => user
-            .saturating_sub(page_offset)
-            .min(page_size.saturating_add(1)),
-        None => page_size.saturating_add(1),
-    };
-    let offset = user_offset.unwrap_or(0).saturating_add(page_offset);
-    Some(format!("{base} LIMIT {fetch_count} OFFSET {offset}"))
+    let skipped = page_offset(page, page_size)?;
+    let offset = skipped
+        .checked_add(user_offset.unwrap_or(0))
+        .ok_or(OFFSET_OUT_OF_RANGE)?;
+    let mut fetch_count = i64::from(page_size) + 1;
+    if let Some(limit) = user_limit {
+        fetch_count = fetch_count.min((limit - skipped).max(0));
+    }
+    Ok(Some(format!("{base} LIMIT {fetch_count} OFFSET {offset}")))
 }
 
 /// Form 2: the whole statement as a subquery. The statement goes on its own
 /// lines, so a comment inside it cannot reach the clause that follows.
-pub fn wrap_paginated_query(query: &str, page_size: u32, page: u32) -> Option<String> {
-    let (code, end) = code_tokens(query)?;
+pub fn wrap_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql {
+    let Some((code, end)) = code_tokens(query) else {
+        return Ok(None);
+    };
     if end == 0 {
-        return None;
+        return Ok(None);
     }
     // CockroachDB only accepts data-modifying CTEs at the top level.
     if crate::sqlkind::with_ctes_require_top_level(query) {
-        return None;
+        return Ok(None);
     }
     let inner = &query[..code[end - 1].end];
-    let (_, offset) = limit_offset(page, page_size);
-    Some(format!(
+    let offset = page_offset(page, page_size)?;
+    Ok(Some(format!(
         "SELECT * FROM (\n{inner}\n) AS tabularis_page LIMIT {} OFFSET {offset}",
-        page_size.saturating_add(1)
-    ))
+        i64::from(page_size) + 1
+    )))
 }
 
 /// The SQL for one page, trying [`build_paginated_query`] and then
 /// [`wrap_paginated_query`]. `None` when the statement cannot be rewritten.
-pub fn paginate_query(query: &str, page_size: u32, page: u32) -> Option<String> {
-    build_paginated_query(query, page_size, page)
-        .or_else(|| wrap_paginated_query(query, page_size, page))
+pub fn paginate_query(query: &str, page_size: u32, page: u32) -> PageSql {
+    match build_paginated_query(query, page_size, page)? {
+        Some(sql) => Ok(Some(sql)),
+        None => wrap_paginated_query(query, page_size, page),
+    }
 }
 
 #[cfg(test)]

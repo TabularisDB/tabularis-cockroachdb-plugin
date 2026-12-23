@@ -92,3 +92,29 @@ fn pg_config_carries_routing_and_app_name() {
     assert_eq!(cfg.get_options(), Some("--cluster=c1"));
     assert_eq!(cfg.get_application_name(), Some("tabularis metadata"));
 }
+
+#[test]
+fn database_name_keeps_surrounding_spaces() {
+    let c = conn(json!({"host": "h", "database": " testdb "}));
+    assert_eq!(c.database, " testdb ");
+    let plain = conn(json!({"host": "h", "database": "testdb"}));
+    assert_ne!(
+        c.pool_key(PoolKind::Query, 1),
+        plain.pool_key(PoolKind::Query, 1)
+    );
+    assert_eq!(c.pg_config(PoolKind::Query).get_dbname(), Some(" testdb "));
+}
+
+#[test]
+fn percent_encoded_uri_database_keeps_surrounding_spaces() {
+    let c = conn(json!({"host": "h", "connection_uri": "postgres://h/%20testdb%20"}));
+    assert_eq!(c.database, " testdb ");
+}
+
+#[test]
+fn empty_database_field_still_falls_back() {
+    let c = conn(json!({"host": "h", "database": "", "connection_uri": "postgres://h/db"}));
+    assert_eq!(c.database, "db");
+    let c = conn(json!({"host": "h", "database": ""}));
+    assert_eq!(c.database, "defaultdb");
+}

@@ -126,7 +126,7 @@ jobs:
             const body = [
               `### Version suggestion`,
               ``,
-              `Based on this PR's title (\`${type}\`${breakingNote}) and the \`prerelease:${channel}\` label:`,
+              `Based on this PR's title (\`${type}\`${breakingNote}) and the \`${channel}\` release channel${channel === "stable" ? " (the default when no prerelease label is set)" : " (from its prerelease label)"}:`,
               ``,
               `| | |`,
               `|---|---|`,

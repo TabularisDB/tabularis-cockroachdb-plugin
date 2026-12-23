@@ -184,9 +184,12 @@ fn apply_attr(node: &mut PlanNode, key: &str, value: String) {
             }
         },
         "table" => {
+            // CockroachDB prints `table@index`, but identifiers may contain `@`
+            // too. With more than one `@` the boundary is ambiguous, so keep the
+            // attribute whole instead of inventing a relation and an index.
             let (table, index) = match value.split_once('@') {
-                Some((t, i)) => (t.to_string(), Some(i.to_string())),
-                None => (value, None),
+                Some((t, i)) if !i.contains('@') => (t.to_string(), Some(i.to_string())),
+                _ => (value, None),
             };
             node.relation = Some(table);
             if let Some(i) = index {

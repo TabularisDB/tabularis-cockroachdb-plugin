@@ -1,24 +1,78 @@
 //! Unit tests for `pagination.rs`.
 
 use crate::utils::pagination::{
-    build_paginated_query, limit_offset, paginate_query, wrap_paginated_query,
+    build_paginated_query, page_offset, paginate_query, wrap_paginated_query, OFFSET_OUT_OF_RANGE,
 };
 
 fn page(q: &str, size: u32, page: u32) -> String {
-    build_paginated_query(q, size, page).unwrap_or_else(|| panic!("not paginated: {q}"))
+    build_paginated_query(q, size, page)
+        .unwrap()
+        .unwrap_or_else(|| panic!("not paginated: {q}"))
 }
 
 #[test]
-fn limit_offset_computes_zero_based_offset_from_one_indexed_page() {
-    assert_eq!(limit_offset(1, 10), (10, 0));
-    assert_eq!(limit_offset(2, 10), (10, 10));
-    assert_eq!(limit_offset(3, 5), (5, 10));
-    assert_eq!(limit_offset(0, 10), (10, 0), "page 0 reads as page 1");
+fn page_offset_counts_from_the_first_page() {
+    assert_eq!(page_offset(1, 10), Ok(0));
+    assert_eq!(page_offset(2, 10), Ok(10));
+    assert_eq!(page_offset(3, 5), Ok(10));
+    assert_eq!(page_offset(0, 10), Ok(0), "page 0 reads as page 1");
 }
 
 #[test]
-fn limit_offset_does_not_overflow() {
-    assert_eq!(limit_offset(u32::MAX, u32::MAX).1, u32::MAX);
+fn out_of_range_offsets_never_fall_back_to_a_different_page() {
+    assert_eq!(
+        page("SELECT 1 OFFSET 9223372036854775797", 10, 2),
+        "SELECT 1 LIMIT 11 OFFSET 9223372036854775807"
+    );
+    for (query, size, page) in [
+        ("SELECT 1 OFFSET 9223372036854775807", 1, 2),
+        ("SELECT 1 OFFSET 9223372036854775808", 1, 1),
+        ("SELECT 1", u32::MAX, u32::MAX),
+        ("SELECT 1 LIMIT ALL", u32::MAX, u32::MAX),
+    ] {
+        assert_eq!(paginate_query(query, size, page), Err(OFFSET_OUT_OF_RANGE));
+    }
+}
+
+#[test]
+fn successive_pages_keep_advancing_across_u32_max() {
+    for start in [4_294_967_294_u64, 4_294_967_295, 4_294_967_296] {
+        let query = format!("SELECT i FROM t ORDER BY i OFFSET {start}");
+        for n in 1..=3 {
+            let offset = start + u64::from(n - 1) * 10;
+            assert_eq!(
+                page(&query, 10, n),
+                format!("SELECT i FROM t ORDER BY i LIMIT 11 OFFSET {offset}")
+            );
+        }
+    }
+}
+
+#[test]
+fn large_page_products_preserve_the_user_limit() {
+    assert_eq!(
+        page("SELECT 1", 65_536, 65_537),
+        "SELECT 1 LIMIT 65537 OFFSET 4294967296"
+    );
+    assert_eq!(
+        page("SELECT 1 LIMIT 12 OFFSET 4294967295", 10, 2),
+        "SELECT 1 LIMIT 2 OFFSET 4294967305"
+    );
+    assert_eq!(
+        page("SELECT 1 LIMIT 12", 65_536, 65_537),
+        "SELECT 1 LIMIT 0 OFFSET 4294967296"
+    );
+}
+
+#[test]
+fn wrapped_queries_keep_the_full_offset_and_lookahead() {
+    let sql = paginate_query("SELECT 1 LIMIT ALL", u32::MAX, 3)
+        .unwrap()
+        .unwrap();
+    assert!(
+        sql.ends_with("AS tabularis_page LIMIT 4294967296 OFFSET 8589934590"),
+        "{sql}"
+    );
 }
 
 #[test]
@@ -252,8 +306,8 @@ fn unreadable_limit_clauses_fall_back_to_wrapping() {
         "SELECT * FROM t ORDER BY id OFFSET 2 ROWS",
         "SELECT * FROM t ORDER BY id FETCH FIRST 3 ROWS ONLY",
     ] {
-        assert_eq!(build_paginated_query(q, 10, 2), None, "{q}");
-        let sql = paginate_query(q, 10, 2).unwrap();
+        assert_eq!(build_paginated_query(q, 10, 2), Ok(None), "{q}");
+        let sql = paginate_query(q, 10, 2).unwrap().unwrap();
         assert!(sql.starts_with("SELECT * FROM (\n"), "{sql}");
         assert!(
             sql.ends_with("\n) AS tabularis_page LIMIT 11 OFFSET 10"),
@@ -266,16 +320,19 @@ fn unreadable_limit_clauses_fall_back_to_wrapping() {
 #[test]
 fn wrapping_respects_writes_after_nested_with_clauses() {
     let query = "WITH r AS (SELECT 1 AS id), w AS (WITH s AS (SELECT id FROM r) INSERT INTO dest SELECT id FROM s RETURNING id) SELECT id FROM w LIMIT ALL";
-    assert!(paginate_query(query, 10, 1).is_none());
+    assert_eq!(paginate_query(query, 10, 1), Ok(None));
     let read = "WITH w AS (WITH s AS (SELECT 'UPDATE' AS word) SELECT word FROM s) SELECT * FROM w LIMIT ALL";
     assert!(paginate_query(read, 10, 1)
+        .unwrap()
         .unwrap()
         .contains("tabularis_page"));
 }
 
 #[test]
 fn a_wrapped_statement_cannot_leak_a_comment_into_the_clause() {
-    let sql = wrap_paginated_query("SELECT 1 LIMIT ALL -- note", 10, 1).unwrap();
+    let sql = wrap_paginated_query("SELECT 1 LIMIT ALL -- note", 10, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         sql,
         "SELECT * FROM (\nSELECT 1 LIMIT ALL\n) AS tabularis_page LIMIT 11 OFFSET 0"
@@ -285,8 +342,11 @@ fn a_wrapped_statement_cannot_leak_a_comment_into_the_clause() {
 #[test]
 fn a_limit_too_large_for_u32_is_wrapped_not_misread() {
     let q = "SELECT * FROM t LIMIT 99999999999999";
-    assert_eq!(build_paginated_query(q, 10, 1), None);
-    assert!(paginate_query(q, 10, 1).unwrap().contains("tabularis_page"));
+    assert_eq!(build_paginated_query(q, 10, 1), Ok(None));
+    assert!(paginate_query(q, 10, 1)
+        .unwrap()
+        .unwrap()
+        .contains("tabularis_page"));
 }
 
 #[test]
@@ -301,7 +361,7 @@ fn statements_that_cannot_be_rewritten_safely_are_left_alone() {
         "-- only a comment",
         ";",
     ] {
-        assert_eq!(paginate_query(q, 10, 1), None, "{q:?}");
+        assert_eq!(paginate_query(q, 10, 1), Ok(None), "{q:?}");
     }
 }
 

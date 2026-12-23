@@ -80,6 +80,12 @@ fn non_empty(s: &Option<String>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A database name is an identifier, not a form field: `" db "` and `db` are
+/// two databases, so only an empty value counts as absent.
+fn exact_name(s: &Option<String>) -> Option<String> {
+    s.clone().filter(|v| !v.is_empty())
+}
+
 impl Connection {
     pub fn resolve(params: &ConnectionParams, settings: &Settings) -> Result<Self, PluginError> {
         let uri = match non_empty(&params.connection_uri) {
@@ -99,8 +105,8 @@ impl Connection {
                 None
             })
             .unwrap_or(DEFAULT_PORT);
-        let database = non_empty(&params.database)
-            .or_else(|| non_empty(&Some(uri.database.clone())))
+        let database = exact_name(&params.database)
+            .or_else(|| exact_name(&Some(uri.database.clone())))
             .unwrap_or_else(|| DEFAULT_DATABASE.to_string());
         let user = non_empty(&params.username)
             .or_else(|| uri.user.clone())

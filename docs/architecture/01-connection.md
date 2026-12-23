@@ -9,7 +9,7 @@ the driver uses:
 | --- | --- |
 | `host`, `port` | Any node, or a load balancer in front of the cluster. Default port `26257`. |
 | `username`, `password` | Password auth. An empty password is valid for certificate auth and `--insecure` clusters. |
-| `database` | Initial database. Default `defaultdb`. |
+| `database` | Initial database, used exactly as given (surrounding spaces are part of the name). Default `defaultdb` when empty. |
 | `ssl_mode`, `ssl_ca`, `ssl_cert`, `ssl_key` | TLS, see below. |
 | `connection_uri` | The raw URI when the user imported a connection string. Read it for parameters the decomposed fields cannot carry (`options`, `sslrootcert`, `application_name`). |
 | `extra` | Plugin-owned fields and secrets, if a UI extension adds any (phase 7). |
