@@ -341,6 +341,51 @@ fn bind_float(v: f64, idx: usize, kind: Option<Kind>) -> BoundValue {
     }
 }
 
+/// The `i64` a JSON number denotes exactly, from its decimal spelling
+/// (`9007199254740993.0`, `1e3`, `-4.50e1`). `None` for a fraction, a value
+/// outside `i64`, or text that is not a plain JSON number.
+fn exact_integer(text: &str) -> Option<i64> {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    if whole.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // The value is `digits` times ten to the power of `shift`.
+    let shift = exponent.checked_sub(i64::try_from(fraction.len()).ok()?)?;
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some(0);
+    }
+    let magnitude = if shift >= 0 {
+        // At most 19 digits fit in an `i64`, so a longer number cannot.
+        let zeros = usize::try_from(shift)
+            .ok()
+            .filter(|&z| z + digits.len() <= 19)?;
+        format!("{digits}{}", "0".repeat(zeros))
+    } else {
+        let drop = usize::try_from(shift.checked_neg()?).ok()?;
+        let keep = digits.len().checked_sub(drop)?;
+        // Only zeros may be cut off; a non-zero digit would be a fraction.
+        if !digits[keep..].bytes().all(|b| b == b'0') {
+            return None;
+        }
+        digits[..keep].to_string()
+    };
+    if magnitude.is_empty() {
+        return Some(0);
+    }
+    let value = magnitude.parse::<i128>().ok()?;
+    i64::try_from(if negative { -value } else { value }).ok()
+}
+
 fn bind_number(
     n: serde_json::Number,
     idx: usize,
@@ -352,9 +397,11 @@ fn bind_number(
             if let Some(i) = n.as_i64() {
                 return bind_int(i, idx, kind);
             }
-            match n.as_f64() {
-                Some(f) if f.fract() == 0.0 && f.abs() < 9.2e18 => bind_int(f as i64, idx, kind),
-                _ => Err(err(format!("{n} is not a valid integer"))),
+            // Work from the exact spelling: going through `f64` would round an
+            // integer beyond 2^53 and accept a fraction that rounds to one.
+            match exact_integer(&n.to_string()) {
+                Some(i) => bind_int(i, idx, kind),
+                None => Err(err(format!("{n} is not a valid integer"))),
             }
         }
         Some(Kind::Decimal) => cast_text(idx, n.to_string(), opts.column_type.unwrap_or("DECIMAL")),

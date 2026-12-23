@@ -13,6 +13,10 @@ release workflow publishes that section as the GitHub release notes.
 
 - Paginate queries whose unquoted CTE names contain non-ASCII characters or
   `$`. They were not recognized, so every page returned the first rows (#141).
+- Bind an integer column from a JSON number with a decimal or exponent spelling
+  (`9007199254740993.0`) as the exact integer, and reject a fraction or an
+  out-of-range value, instead of rounding through a floating-point number
+  (#114).
 
 ## [2.0.2] - 2026-12-22
 
