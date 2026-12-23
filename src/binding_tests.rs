@@ -65,6 +65,54 @@ fn int8_accepts_numbers_and_numeric_strings() {
 }
 
 #[test]
+fn int8_binds_the_exact_integer_of_a_decimal_or_exponent_spelling() {
+    let raw = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let int8 = |text: &str| bind_value(raw(text), 1, &opts("INT8"));
+    for (text, expected) in [
+        ("9007199254740993.0", 9_007_199_254_740_993i64),
+        ("9007199254740993.000", 9_007_199_254_740_993),
+        ("-9007199254740993.0", -9_007_199_254_740_993),
+        ("9.007199254740993e15", 9_007_199_254_740_993),
+        ("9007199254740993e0", 9_007_199_254_740_993),
+        ("90071992547409930e-1", 9_007_199_254_740_993),
+        ("1e3", 1000),
+        ("4.50e1", 45),
+        ("0.0", 0),
+        ("-0.0", 0),
+        ("0e5", 0),
+        ("9223372036854775807", i64::MAX),
+        ("9223372036854775807.0", i64::MAX),
+        ("-9223372036854775808", i64::MIN),
+        ("-9223372036854775808.0", i64::MIN),
+        ("42", 42),
+        ("5.0", 5),
+    ] {
+        assert_eq!(wire(&int8(text).unwrap()), expected.to_be_bytes(), "{text}");
+    }
+    // A fraction, even one that rounds to an integer as an f64, is rejected.
+    for text in [
+        "1.5",
+        "9007199254740993.5",
+        "3.0000000000000000001",
+        "0.1e0",
+        "1e-1",
+        "9223372036854775808",
+        "9223372036854775808.0",
+        "-9223372036854775809.0",
+        "1e19",
+        "1e400",
+        "1e-400",
+    ] {
+        assert!(int8(text).is_err(), "{text}");
+    }
+    // String and plain integer inputs are unchanged.
+    assert_eq!(
+        wire(&bind(json!("9007199254740993"), "INT8")),
+        9_007_199_254_740_993i64.to_be_bytes()
+    );
+}
+
+#[test]
 fn narrow_ints_are_pinned_and_range_checked() {
     assert_eq!(ty(&bind(json!(7), "INT2")), Type::INT2);
     assert_eq!(ty(&bind(json!("7"), "INT4")), Type::INT4);
