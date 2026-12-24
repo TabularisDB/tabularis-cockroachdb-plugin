@@ -383,3 +383,37 @@ fn set_config_counts_as_session_state_wherever_it_appears() {
     }
     assert!(!sets_session_state("SELECT 1"));
 }
+
+#[test]
+fn unicode_and_dollar_cte_names_are_classified() {
+    for name in ["café", "a$b", "数据"] {
+        let read = format!("WITH {name} AS (SELECT 1) SELECT * FROM {name}");
+        assert_eq!(
+            with_main_keyword(&read).as_deref(),
+            Some("SELECT"),
+            "{read}"
+        );
+        assert!(supports_trailing_limit(&read), "{read}");
+        assert!(!with_ctes_require_top_level(&read), "{read}");
+
+        let write = format!("WITH {name} AS (SELECT 1) DELETE FROM t");
+        assert!(!supports_trailing_limit(&write), "{write}");
+        let write_body = format!("WITH {name} AS (DELETE FROM t RETURNING id) SELECT 1");
+        assert!(with_ctes_require_top_level(&write_body), "{write_body}");
+    }
+}
+
+#[test]
+fn unicode_whitespace_after_a_cte_name_is_a_separator() {
+    for space in ['\u{00a0}', '\u{2003}', '\u{3000}'] {
+        for name in ["a", "café"] {
+            let sql = format!("WITH {name}{space}AS (SELECT 1) SELECT * FROM {name}");
+            assert_eq!(
+                with_main_keyword(&sql).as_deref(),
+                Some("SELECT"),
+                "{sql:?}"
+            );
+            assert!(supports_trailing_limit(&sql), "{sql:?}");
+        }
+    }
+}
