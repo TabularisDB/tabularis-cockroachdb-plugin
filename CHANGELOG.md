@@ -17,6 +17,10 @@ release workflow publishes that section as the GitHub release notes.
   (`9007199254740993.0`) as the exact integer, and reject a fraction or an
   out-of-range value, instead of rounding through a floating-point number
   (#114).
+- Reject a `BIT`, `VARBIT` or string-array value that does not fit its column
+  instead of storing a shortened one, and compare a row key without shortening
+  or rounding it to the column's length or precision (`BIT(3)`, `DECIMAL(5,2)`,
+  `TIMESTAMP(3)`). Such a key could update or delete a different row (#149).
 
 ## [2.0.2] - 2026-12-22
 

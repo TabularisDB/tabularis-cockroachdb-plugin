@@ -125,7 +125,7 @@ fn narrow_ints_are_pinned_and_range_checked() {
 fn decimal_keeps_precision_through_a_cast() {
     for v in [json!("123456789012345678901234567890.123"), json!(12.5)] {
         let b = bind(v, "DECIMAL(10,2)");
-        assert_eq!(b.sql, "CAST($1 AS DECIMAL(10,2))");
+        assert_eq!(b.sql, "CAST($1 AS DECIMAL)");
         assert_eq!(ty(&b), Type::TEXT);
     }
     assert_eq!(wire(&bind(json!("-0.001"), "DECIMAL")), b"-0.001");
@@ -308,7 +308,6 @@ fn temporal_and_special_types_cast_the_column_type() {
     assert_eq!(ty(&t), Type::TEXT);
     assert_eq!(bind(json!("1 day"), "INTERVAL").sql, "CAST($1 AS INTERVAL)");
     assert_eq!(bind(json!("10.0.0.0/8"), "INET").sql, "CAST($1 AS INET)");
-    assert_eq!(bind(json!("101"), "BIT(3)").sql, "CAST($1 AS BIT(3))");
     assert_eq!(
         bind(json!("[1,2]"), "VECTOR(2)").sql,
         "CAST($1 AS VECTOR(2))"
@@ -317,6 +316,32 @@ fn temporal_and_special_types_cast_the_column_type() {
         bind(json!("POINT(1 2)"), "GEOMETRY").sql,
         "CAST($1 AS GEOMETRY)"
     );
+}
+
+#[test]
+fn casts_leave_the_declared_length_and_precision_to_the_column() {
+    for (column, target) in [
+        ("BIT", "VARBIT"),
+        ("BIT(3)", "VARBIT"),
+        ("VARBIT(3)", "VARBIT"),
+        ("BIT(3)[]", "VARBIT[]"),
+        ("CHAR[]", "STRING[]"),
+        ("CHAR(3)[]", "STRING[]"),
+        ("VARCHAR(3)[]", "STRING[]"),
+        ("STRING(3)[]", "STRING[]"),
+        ("DECIMAL(5,2)", "DECIMAL"),
+        ("DECIMAL(5,2)[]", "DECIMAL[]"),
+        ("TIMESTAMPTZ(0)", "TIMESTAMPTZ"),
+        ("TIME(3)[]", "TIME[]"),
+        ("INTERVAL(3)", "INTERVAL"),
+        ("INTERVAL DAY TO SECOND(3)", "INTERVAL DAY TO SECOND"),
+        ("VECTOR(2)", "VECTOR(2)"),
+        ("GEOMETRY(POINT,4326)", "GEOMETRY(POINT,4326)"),
+        ("CITEXT[]", "CITEXT[]"),
+    ] {
+        let b = bind(json!("1"), column);
+        assert_eq!(b.sql, format!("CAST($1 AS {target})"), "{column}");
+    }
 }
 
 #[test]

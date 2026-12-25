@@ -108,6 +108,15 @@ differences:
     column type.
 14. Fallback: text.
 
+A cast never names the declared length or precision: `BIT(3)` casts to
+`VARBIT`, `VARCHAR(3)[]` to `STRING[]`, `DECIMAL(5,2)` to `DECIMAL` and
+`TIMESTAMP(3)` to `TIMESTAMP`. An explicit cast to the declared type shortens
+or rounds the value without an error, so a write could store something else
+and a row key could match a different row. Without the limit, assignment to the
+column applies it as it does for ordinary SQL, and a key is compared as given.
+`INTERVAL` fields (`INTERVAL DAY`) do stay in the cast, because they give a
+bare number its unit, so smaller fields in such a key are still dropped.
+
 The order matters: the enum and `DECIMAL` steps must run before the generic
 numeric and text ones. Unit-test the cascade without a server, the way the
 PostgreSQL plugin's `binding_tests.rs` does.
