@@ -85,7 +85,7 @@ fn insert_keeps_decimal_digits_and_big_int_keys_exact() {
     let i = s.sql.find("\"id\"").unwrap() < s.sql.find("\"price\"").unwrap();
     assert!(i, "{}", s.sql);
     assert_eq!(wire(&s, 0), 1_152_921_504_606_846_977i64.to_be_bytes());
-    assert!(s.sql.contains("CAST($2 AS DECIMAL(10,2))"), "{}", s.sql);
+    assert!(s.sql.contains("CAST($2 AS DECIMAL)"), "{}", s.sql);
     assert_eq!(wire(&s, 1), b"123456789012345678.90");
 }
 

@@ -178,7 +178,28 @@ fn plain(idx: usize, param: PgParam, ty: Type) -> BoundValue {
 
 /// `CAST($N AS <target>)` with the placeholder pinned to TEXT.
 fn cast_text(idx: usize, text: String, target: &str) -> Result<BoundValue, PluginError> {
-    Ok(cast_text_unchecked(idx, text, &safe_type(target)?))
+    let target = without_limits(&safe_type(target)?);
+    Ok(cast_text_unchecked(idx, text, &target))
+}
+
+fn without_limits(column_type: &str) -> String {
+    let (element, array) = match column_type.strip_suffix("[]") {
+        Some(element) => (element, "[]"),
+        None => (column_type, ""),
+    };
+    let upper = element.to_ascii_uppercase();
+    let name = upper.split('(').next().unwrap_or_default().trim_end();
+    let target = match name {
+        "BIT" | "VARBIT" => "VARBIT".to_string(),
+        "CHAR" | "VARCHAR" | "STRING" => "STRING".to_string(),
+        _ if matches!(kind_of(name), Kind::Decimal | Kind::Temporal)
+            || name.starts_with("INTERVAL ") =>
+        {
+            name.to_string()
+        }
+        _ => element.to_string(),
+    };
+    format!("{target}{array}")
 }
 
 /// `target` must already be validated (see `safe_type`, `enum_type_checked`).

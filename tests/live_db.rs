@@ -1891,6 +1891,142 @@ fn composite_keys_and_null_key_values() {
 }
 
 #[test]
+fn values_that_do_not_fit_the_column_are_refused_not_shortened() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_len",
+        "id INT8 PRIMARY KEY, b BIT(3), v VARBIT(3), a VARCHAR(3)[], c CHAR(3)[], ba BIT(3)[], d DECIMAL(5,2)",
+    );
+    let before = json!({"id": 1, "b": "101", "v": "10", "a": ["abc", null, "日本語"], "c": ["abc"], "ba": ["101", null], "d": "1.25"});
+    let r = p.call(
+        "insert_record",
+        json!({"table": "live_len", "data": before}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    let read = "SELECT id, b, v, a, c, ba, d FROM live_len";
+    let kept = rows_of(&mut p, read);
+    assert_eq!(
+        kept,
+        [json!([
+            1,
+            "101",
+            "10",
+            ["abc", null, "日本語"],
+            ["abc"],
+            ["101", null],
+            "1.25"
+        ])]
+    );
+
+    for (column, value, reason) in [
+        ("b", json!("10001"), "bit string length 5"),
+        ("b", json!("10"), "bit string length 2"),
+        ("v", json!("1000"), "bit string length 4"),
+        ("a", json!(["abcde"]), "value too long"),
+        ("a", json!(["日本語学"]), "value too long"),
+        ("c", json!(["abcd"]), "value too long"),
+        ("ba", json!(["10111"]), "bit string length 5"),
+        ("d", json!("99999.5"), "DECIMAL(5,2)"),
+    ] {
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_len", "pk_map": {"id": 1}, "col_name": column, "new_val": value}),
+        );
+        let msg = r["error"]["message"].as_str().unwrap_or_default();
+        assert!(msg.contains(reason), "{column} = {value}: {r}");
+        let r = p.call(
+            "insert_record",
+            json!({"table": "live_len", "data": {"id": 2, column: value}}),
+        );
+        assert!(r.get("error").is_some(), "{column} = {value}: {r}");
+        assert_eq!(rows_of(&mut p, read), kept, "{column} = {value}");
+    }
+
+    for (column, value) in [
+        ("b", json!("010")),
+        ("v", json!("")),
+        ("v", json!("111")),
+        ("a", json!(["é", "", null])),
+        ("ba", json!([])),
+    ] {
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_len", "pk_map": {"id": 1}, "col_name": column, "new_val": value}),
+        );
+        assert_eq!(r["result"], 1, "{column} = {value}: {r}");
+        let stored = rows_of(&mut p, &format!("SELECT {column} FROM live_len"));
+        assert_eq!(stored[0][0], value, "{column}");
+    }
+    p.query("DROP TABLE live_len");
+}
+
+#[test]
+fn a_row_key_that_does_not_fit_the_column_matches_no_row() {
+    let Some(mut p) = Plugin::start() else { return };
+    for (sql_type, stored, others) in [
+        ("BIT", "1", &["10"][..]),
+        ("BIT(3)", "100", &["10001", "1", ""]),
+        ("VARBIT(3)", "100", &["1000", "10"]),
+        ("VARCHAR(3)[]", "{abc}", &["{abcde}"]),
+        ("DECIMAL(5,2)", "1.24", &["1.239"]),
+        (
+            "TIMESTAMP(3)",
+            "2020-01-01 00:00:00.124",
+            &["2020-01-01 00:00:00.123987"],
+        ),
+        ("TIME(0)", "10:00:01", &["10:00:00.9"]),
+    ] {
+        fresh_table(
+            &mut p,
+            "live_key",
+            &format!("n INT8, k {sql_type}, note STRING, data BYTES, PRIMARY KEY (n, k)"),
+        );
+        let r = p.call(
+            "insert_record",
+            json!({"table": "live_key", "data": {"n": 1, "k": stored, "note": "original", "data": "BLOB:2:text/plain:aGk="}}),
+        );
+        assert_eq!(r["result"], 1, "{sql_type}: {r}");
+        let read = "SELECT n, k::STRING, note FROM live_key";
+        let kept = rows_of(&mut p, read);
+
+        for other in others {
+            let key = json!({"n": 1, "k": other});
+            let r = p.call(
+                "update_record",
+                json!({"table": "live_key", "pk_map": key, "col_name": "note", "new_val": "wrong"}),
+            );
+            let msg = r["error"]["message"].as_str().unwrap_or_default();
+            assert!(msg.contains("row not found"), "{sql_type} {other}: {r}");
+            let r = p.call(
+                "fetch_blob_as_data_url",
+                json!({"table": "live_key", "col_name": "data", "pk_map": key}),
+            );
+            assert!(r.get("error").is_some(), "{sql_type} {other}: {r}");
+            let r = p.call("delete_record", json!({"table": "live_key", "pk_map": key}));
+            assert_eq!(r["result"], 0, "{sql_type} {other}: {r}");
+            assert_eq!(rows_of(&mut p, read), kept, "{sql_type} {other}");
+        }
+
+        let key = json!({"n": 1, "k": stored});
+        let r = p.call(
+            "fetch_blob_as_data_url",
+            json!({"table": "live_key", "col_name": "data", "pk_map": key}),
+        );
+        assert!(r.get("error").is_none(), "{sql_type}: {r}");
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_key", "pk_map": key, "col_name": "note", "new_val": "right"}),
+        );
+        assert_eq!(r["result"], 1, "{sql_type}: {r}");
+        assert_eq!(rows_of(&mut p, "SELECT note FROM live_key")[0][0], "right");
+        let r = p.call("delete_record", json!({"table": "live_key", "pk_map": key}));
+        assert_eq!(r["result"], 1, "{sql_type}: {r}");
+    }
+    p.query("DROP TABLE live_key");
+}
+
+#[test]
 fn a_table_without_a_primary_key_is_edited_through_the_hidden_rowid() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_c4", "name STRING, qty INT8");
