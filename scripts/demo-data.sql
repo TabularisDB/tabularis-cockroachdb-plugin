@@ -1,11 +1,14 @@
 -- Demo data for the registry screenshots (docs/architecture/09-testing.md).
--- Run in the SQL editor, or from a shell:
---   cockroach sql --insecure < scripts/demo-data.sql
+-- Run with the CockroachDB SQL CLI against a disposable database:
+--   cockroach sql --insecure --database=demo < scripts/demo-data.sql
+-- Do not run this in the SQL editor or any client that continues after an error.
 -- Creates the schema `shop`: tables with foreign keys (ER diagram), a view and a
 -- materialized view, an enum, functions and a procedure (routines), and enough
 -- rows to paginate and to give EXPLAIN real estimates.
+-- CREATE SCHEMA must be the first SQL statement. If `shop` already exists,
+-- the CLI stops at that error before any of the fixture statements run.
 
-DROP SCHEMA IF EXISTS shop CASCADE;
+\set errexit true
 CREATE SCHEMA shop;
 
 CREATE TYPE shop.order_status AS ENUM ('pending', 'paid', 'shipped', 'cancelled');

@@ -137,12 +137,23 @@ to `screenshots` in `.tabularium`.
 
 ### Registry screenshots
 
-Load the demo data first: `cockroach sql --insecure < scripts/demo-data.sql`
-creates the schema `shop` (4 tables with foreign keys, an enum, a view, a
-materialized view, 3 functions and a procedure, 2,000 customers and 6,000
-orders, with statistics). Connect to a local `--insecure` node, pick the `shop`
-schema, and take these in a dark theme at one window size, with no personal
-data on screen:
+Create an empty, disposable database named `demo` on a local `--insecure`
+node. From the repository root, load the data with the CockroachDB SQL CLI:
+
+```bash
+cockroach sql --insecure --database=demo < scripts/demo-data.sql
+```
+
+Use the CLI, not the SQL editor or any client that continues after an error.
+The script uses the CLI's `\set errexit true` command to stop at the first
+error. If `shop` already exists, the load stops without changing it. A load
+that fails after creating `shop` can leave a partial schema because earlier
+statements have already committed. Start again with a new disposable database.
+
+The script creates the `shop` schema with 4 tables with foreign keys, an enum,
+a view, a materialized view, 3 functions and a procedure, 2,000 customers and
+6,000 orders, with statistics. Connect to `demo`, pick the `shop` schema, and
+take these in a dark theme at one window size, with no personal data on screen:
 
 | File | What it shows |
 | --- | --- |
