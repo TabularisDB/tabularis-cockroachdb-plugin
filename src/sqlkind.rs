@@ -333,8 +333,8 @@ pub fn sets_session_state(query: &str) -> bool {
 /// Statements CockroachDB cannot run inside an explicit transaction, or that
 /// should not be wrapped in one: schema changes, `SET CLUSTER SETTING`,
 /// `BACKUP` / `RESTORE` / `IMPORT` unless `DETACHED`, and database creation
-/// and removal. A host that asks the driver to wrap a batch in a transaction
-/// runs these outside the wrap, in autocommit.
+/// and removal. The current `execute_query_batch` RPC does not use this
+/// classifier. It leaves explicit transaction boundaries to the caller's SQL.
 pub fn runs_outside_transaction(query: &str) -> bool {
     let words = leading_keywords(query, 3);
     let at = |i: usize| words.get(i).map(String::as_str);
