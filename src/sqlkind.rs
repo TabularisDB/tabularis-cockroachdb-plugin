@@ -250,6 +250,24 @@ pub fn supports_trailing_limit(query: &str) -> bool {
     }
 }
 
+/// Whether the rows a statement returns are its affected rows: a main
+/// `INSERT`/`UPDATE`/`DELETE`/`UPSERT` with `RETURNING` yields exactly one
+/// row per row it changed, so the row count (before any display cap) is the
+/// affected-row count. The driver gets no command tag for a row-returning
+/// statement, so this is the only count available. A data-modifying CTE
+/// under a `SELECT` does not qualify: its outer rows say nothing about how
+/// many rows the CTE changed, and such statements keep reporting zero.
+pub fn affected_rows_from_returned_rows(query: &str) -> bool {
+    let main = match first_keyword(query).as_deref() {
+        Some("WITH") => with_main_keyword(query),
+        _ => first_keyword(query),
+    };
+    matches!(
+        main.as_deref(),
+        Some("INSERT" | "UPDATE" | "DELETE" | "UPSERT")
+    )
+}
+
 /// What a statement does to the surrounding transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransactionEffect {

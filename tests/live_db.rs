@@ -761,6 +761,17 @@ fn dml_reports_affected_rows_and_returning_rows() {
     assert_eq!(upd["result"]["affected_rows"], 2);
     let ret = p.query("INSERT INTO live_q1 VALUES (4,'d') RETURNING id, v");
     assert_eq!(ret["result"]["rows"], json!([[4, "d"]]), "{ret}");
+    assert_eq!(ret["result"]["affected_rows"], 1, "{ret}");
+    // The display limit caps returned rows, not the affected-row count.
+    let capped = p.call(
+        "execute_query",
+        json!({"query": "UPDATE live_q1 SET v = 'y' RETURNING id", "limit": 1}),
+    );
+    assert_eq!(capped["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["result"]["truncated"], true, "{capped}");
+    assert_eq!(capped["result"]["affected_rows"], 4, "{capped}");
+    let none = p.query("DELETE FROM live_q1 WHERE id = 99 RETURNING id");
+    assert_eq!(none["result"]["affected_rows"], 0, "{none}");
     let del = p.query("DELETE FROM live_q1");
     assert_eq!(del["result"]["affected_rows"], 4);
     p.query("DROP TABLE live_q1");

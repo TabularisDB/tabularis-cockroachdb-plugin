@@ -45,6 +45,30 @@ fn limit_is_only_appended_where_the_grammar_allows() {
 }
 
 #[test]
+fn returning_dml_rows_count_as_affected() {
+    for q in [
+        "INSERT INTO t VALUES (1) RETURNING id",
+        "update t set a = 1 returning id",
+        "DELETE FROM t WHERE id = 1 RETURNING id",
+        "UPSERT INTO t VALUES (1) RETURNING id",
+        "WITH a AS (SELECT 1) UPDATE t SET a = 1 RETURNING id",
+        "-- c\nDELETE FROM t RETURNING id",
+    ] {
+        assert!(affected_rows_from_returned_rows(q), "{q}");
+    }
+    for q in [
+        "SELECT * FROM t",
+        "WITH a AS (DELETE FROM t RETURNING id) SELECT * FROM a",
+        "VALUES (1)",
+        "SHOW TABLES",
+        "CALL p()",
+        "",
+    ] {
+        assert!(!affected_rows_from_returned_rows(q), "{q}");
+    }
+}
+
+#[test]
 fn opening_statements() {
     for q in [
         "BEGIN",

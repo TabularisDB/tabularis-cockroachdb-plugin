@@ -144,7 +144,17 @@ async fn exec_once(
     } else {
         Value::Null
     };
-    Ok(result_value(columns, json_rows, 0, truncated, pagination))
+    // `RETURNING` yields one row per changed row, so count before the cap:
+    // a display limit must not shrink the affected-row count. Plain reads
+    // keep reporting zero, as the host expects.
+    let affected = if sqlkind::affected_rows_from_returned_rows(query) {
+        rows.len() as u64
+    } else {
+        0
+    };
+    Ok(result_value(
+        columns, json_rows, affected, truncated, pagination,
+    ))
 }
 
 /// [`exec_once`] with the `40001` retry policy. `in_txn_before` is whether the
