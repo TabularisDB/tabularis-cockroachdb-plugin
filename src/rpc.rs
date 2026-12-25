@@ -64,7 +64,7 @@ async fn dispatch(method: &str, id: Value, params: Value) -> Value {
         "ping" => handlers::query::ping(id, &params).await,
         "test_connection" => handlers::query::test_connection(id, &params).await,
 
-        // Metadata — return empty arrays so the driver loads cleanly.
+        // Metadata.
         "get_databases" => handlers::metadata::get_databases(id, &params).await,
         "get_schemas" => handlers::metadata::get_schemas(id, &params).await,
         "get_tables" => handlers::metadata::get_tables(id, &params).await,
@@ -109,7 +109,7 @@ async fn dispatch(method: &str, id: Value, params: Value) -> Value {
         "alter_view" => handlers::ddl::alter_view(id, &params).await,
         "drop_view" => handlers::ddl::drop_view(id, &params).await,
 
-        // Query execution — critical but needs a real driver.
+        // Query execution, sessions, cancellation and query plans.
         "execute_query" => handlers::query::execute_query(id, &params).await,
         "execute_query_batch" => handlers::query::execute_query_batch(id, &params).await,
         "release_session" => handlers::query::release_session(id, &params).await,

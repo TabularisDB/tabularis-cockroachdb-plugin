@@ -71,8 +71,8 @@ impl ConnectionParams {
     }
 }
 
-/// Extract the nested `params` object every RPC method receives.
-/// Tabularis wraps connection params in `params.params`.
+/// For requests that carry connection settings, read `params.params`
+/// from the RPC's outer `params` object. A missing key yields `Value::Null`.
 pub fn inner_params(value: &Value) -> &Value {
     value.get("params").unwrap_or(&Value::Null)
 }

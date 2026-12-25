@@ -86,7 +86,7 @@ When a line goes out of support, bump the first entry and the "Supported
 versions" note in [README](./README.md). Behavior marked "verify on the CI
 matrix" in these documents gets a live test before the code depends on it.
 
-## Secure-mode tests (before 1.0)
+## Secure-mode tests
 
 CI runs an insecure node. `scripts/secure-mode/run.sh [image]` covers the TLS
 side locally: it generates a CA, node and client certificates, starts a secure
@@ -108,18 +108,24 @@ Run it on both CI images (`cockroachdb/cockroach:latest` and `latest-v24.3`)
 and record the result in the release PR. It needs Docker, Python 3 and a built
 plugin.
 
-Still manual before the first stable release, because they need an account or
-the host:
+## Cloud and port forwarding
 
-- A CockroachDB Cloud Basic cluster with `options=--cluster=...` in the URI
-  and password auth (issue #39). `scripts/cloud-check/run.py` runs the plugin
-  side: set `CRDB_CLOUD_URL` to the Cloud connection string and run it after
-  `cargo build`. It covers TLS with the platform verifier, metadata,
-  pagination, `EXPLAIN ANALYZE`, a row edit, a routine call, repeated
-  cancellation behind the load balancer, and the routing error without
-  `options` (printed verbatim for `src/error.rs`).
-- A connection through the Tabularis SSH tab (the plugin side was checked with
-  a real `ssh -L` tunnel and a local forwarder; see the README).
+The [plugin checks](../../README.md#known-limitations) passed on CockroachDB Cloud Basic
+(v26.2) with password authentication and `verify-full` using the platform
+certificate store. To repeat them, run `cargo build`, set `CRDB_CLOUD_URL`
+to a Cloud connection string and run `python3 scripts/cloud-check/run.py`
+against a disposable database. The script drops and recreates the table
+`cloud_chk_t` and function `cloud_chk_f`, then drops them during cleanup.
+It checks metadata, pagination, `EXPLAIN ANALYZE`, row edits,
+routines and repeated cancellation. It also compares routing without
+`options` by host name and by IP address (issue #39).
+
+The plugin also connected through a real `ssh -L` tunnel to a secure node.
+The local forwarder in `tests/live_db.rs` covers queries and cancellation,
+pool selection after a port change and the `CANCEL QUERIES` fallback when
+the forwarder drops a pgwire cancel request. These checks exercise the
+plugin's connection to a forwarded port. They do not cover the SSH tab
+in Tabularis.
 
 ## Manual checks in Tabularis
 
@@ -131,6 +137,7 @@ the host:
    views; `system` and `crdb_internal` are hidden.
 4. Editing a row in a table with a `SERIAL` key saves the right row.
 5. Visual EXPLAIN shows the plan tree.
+6. Connect through the Tabularis SSH tab and run a query.
 
 Take the registry screenshots during this pass and add them to `assets/` and
 to `screenshots` in `.tabularium`.
