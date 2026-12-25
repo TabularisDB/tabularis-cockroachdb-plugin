@@ -112,13 +112,22 @@ leading comments.
   WHERE session_id = '<session id>'
   ```
 
-  The pool's `post_create` hook reads `SHOW session_id` once per physical
-  connection, so the lookup can only hit this plugin's own session. The id is
-  checked to be hex before it goes into the SQL. A run that has already
-  finished skips the fallback, so it cannot reach the next borrower of the
-  connection.
+  `SessionManager::create` runs `SHOW session_id` once per physical connection
+  and passes the server session ID to `cancel::remember_session`. The pool's
+  `post_create` hook then runs connection bootstrap. If the lookup fails,
+  pgwire cancellation is still available but the SQL fallback is not.
+  The fallback checks that the ID is hexadecimal and skips finished requests.
 
-- A cancelled statement returns `57014`. Report "cancelled", not an error.
+When the server returns SQLSTATE `57014`, the reply to the original query
+contains `Query cancelled (SQLSTATE 57014)`. The field depends on whether
+the host supplied an editor `session_id`.
+
+| Request | Without `session_id` | With `session_id` |
+| --- | --- | --- |
+| `execute_query` | `error.message` (JSON-RPC code `-32603`) | `result.error` |
+| `execute_query_batch` | `result[i].error` | `result.results[i].error` |
+
+Here `i` is the index of the cancelled statement in the batch.
 
 ## Results and pagination
 
