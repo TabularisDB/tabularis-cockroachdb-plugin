@@ -17,7 +17,7 @@ Each pure function sits next to a sibling `_tests.rs` file and runs in
 | Result encoding | `INT8` at 2^53 − 1 is a number, 2^53 and `unique_rowid()`-sized values are strings; `DECIMAL` is a string; `JSONB` is a JSON value |
 | DDL generators | `table@index` in `DROP INDEX` and index renames; `ALTER PRIMARY KEY`; no `COMMENT ON VIEW`; `STORING` instead of `INCLUDE`; `CREATE OR REPLACE VIEW` for `alter_view` |
 | Retry classifier | `40001` retried only outside a user transaction and before streaming; `40003` never retried |
-| Autocommit classifier | `SET CLUSTER SETTING`, `BACKUP`, `RESTORE`, `IMPORT` outside the wrap; `WITH detached` inside; leading comments; lower case |
+| `runs_outside_transaction` (unit tests only) | Expect `true` for `SET CLUSTER SETTING` and non-detached `BACKUP`, `RESTORE`, `IMPORT`. Expect `false` for detached jobs. Also test leading comments and lower case. |
 | EXPLAIN parser | The fixtures listed in [06](./06-explain.md) |
 | TLS verifier | `verify-ca` accepts a valid chain with a mismatched hostname; `verify-full` rejects it (locally generated CA, no server) |
 

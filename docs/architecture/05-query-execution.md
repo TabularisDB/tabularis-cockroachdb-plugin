@@ -64,22 +64,21 @@ the host.
 Pure function, unit-tested: `is_retryable(sqlstate, in_user_txn, streamed) ->
 bool`.
 
-## Statements that cannot run in a transaction
+## Transaction boundaries in query batches
 
-`execute_query_batch` runs statements in order on one connection. When the
-host asks the driver to wrap a batch in a transaction, these statements run
-outside the wrap, in autocommit:
+`execute_query_batch` runs the entries in `queries` in order on one
+connection. The RPC has no option to wrap the batch in a transaction.
+The caller sets explicit transaction boundaries in the SQL, for example
+by sending `BEGIN`, two updates and `COMMIT` as separate entries.
 
-- All schema changes (see [04](./04-ddl.md)).
-- `SET CLUSTER SETTING ...`
-- `BACKUP`, `RESTORE`, `IMPORT`, unless the statement says `DETACHED`
-  (`WITH detached`), which makes it a job that can run in a transaction.
-- `CREATE DATABASE`, `DROP DATABASE`.
-- `CREATE INDEX CONCURRENTLY` (accepted, and online anyway).
+Without an open transaction, an earlier statement can commit even if a
+later one fails. The driver records each statement's result or error and
+continues to the next entry.
 
-Classify by the first keyword(s) after stripping comments and whitespace.
-Unit-test the classifier with the forms above, upper and lower case, and with
-leading comments.
+The batch handler does not call `sqlkind::runs_outside_transaction`.
+It does not move schema changes (see [04](./04-ddl.md)), `SET CLUSTER SETTING`
+or other statements outside a caller's transaction. If a statement requires
+autocommit, the caller must place it outside the explicit transaction.
 
 ## Session scope
 
