@@ -16,8 +16,9 @@
 //!    (verified on a Basic cluster, issue #39), and behind any load balancer
 //!    it can reach another node; `CANCEL QUERY` works from every node.
 //!
-//! The fallback needs the session id of the pooled connection, read once per
-//! physical connection by the pool's `post_create` hook ([`remember_session`]).
+//! `SessionManager::create` runs `SHOW session_id` once per physical connection
+//! and registers the server session id with [`remember_session`] for the SQL
+//! fallback. A failed lookup leaves pgwire cancellation available.
 
 use std::collections::HashMap;
 use std::future::Future;
