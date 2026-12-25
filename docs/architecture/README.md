@@ -55,7 +55,7 @@ all its handlers are implemented (see [08](./08-capabilities.md)).
 | 5. DDL | Create/alter table, column, index, FK, comments, drops | 04 | Done |
 | 6. Plans | `explain_query` with the text-tree parser | 06 | Done |
 | 7. Extras | Materialized views, routines and routine management, schema snapshot. Sequences and multi-region database metadata have no host call yet | 02, 04 | Done |
-| 8. Release | Live tests on the CI matrix, screenshots, `1.0.0` | 09 | Done (`1.0.0`); more screenshots and the Cloud and SSH tunnel checks to follow |
+| 8. Release | Live tests on the CI matrix, screenshots, `1.0.0` | 09 | Released `1.0.0`. [Cloud and forwarding checks](./09-testing.md#cloud-and-port-forwarding) passed on the plugin side. The SSH tab check in Tabularis and additional screenshots are still pending. |
 
 Phase 5 covers the schema changes the host's dialogs request; `04-ddl.md` lists
 what is not generated.
