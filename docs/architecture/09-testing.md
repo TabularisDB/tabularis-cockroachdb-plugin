@@ -3,7 +3,7 @@
 ## Unit tests (no server)
 
 Each pure function sits next to a sibling `_tests.rs` file and runs in
-`cargo test --lib --bins`.
+`cargo test --bins`.
 
 | Area | What to assert |
 | --- | --- |
