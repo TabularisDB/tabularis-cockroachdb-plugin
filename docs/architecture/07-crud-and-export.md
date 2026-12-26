@@ -120,7 +120,14 @@ pool.
 single cell chosen by `pk_map`, never the whole row, and name the problem when
 the row is missing, the cell is `NULL`, or the column is not `BYTES`.
 
-- Preview and writes use `BLOB:<size>:<mime>:<base64>`.
+- Query grid previews use `BLOB:<size>:<mime>:<base64>`. The header reports
+  the original byte count, but the preview encodes at most 10,240 bytes.
+- `fetch_blob_as_data_url` returns the complete cell in the same `BLOB:`
+  format. Use that value to write the bytes back. Writes reject a payload
+  whose decoded byte count differs from its header, so a truncated preview
+  cannot be written back.
+- `save_blob_to_file` writes the full cell as raw bytes to `file_path`.
+  If a file already exists there, a successful export replaces its contents.
 - A file the user picks arrives as `BLOB_FILE_REF:<size>:<mime>:<path>`. It is
   read and stored as bytes, up to the host's `max_blob_size` (default 100 MiB).
   An unreadable or oversized file is an error; its path is never stored as
