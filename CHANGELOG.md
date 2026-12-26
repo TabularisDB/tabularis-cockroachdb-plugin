@@ -11,6 +11,9 @@ release workflow publishes that section as the GitHub release notes.
 
 ### Fixed
 
+- Report the real `affected_rows` for `INSERT`/`UPDATE`/`DELETE`/`UPSERT`
+  statements with `RETURNING` instead of always zero; a display limit caps
+  the returned rows without shrinking the count (#142).
 - Paginate queries whose unquoted CTE names contain non-ASCII characters or
   `$`. They were not recognized, so every page returned the first rows (#141).
 - Bind an integer column from a JSON number with a decimal or exponent spelling

@@ -759,8 +759,56 @@ fn dml_reports_affected_rows_and_returning_rows() {
     assert_eq!(ins["result"]["affected_rows"], 3, "{ins}");
     let upd = p.query("UPDATE live_q1 SET v = 'z' WHERE id < 3");
     assert_eq!(upd["result"]["affected_rows"], 2);
+    // Every write verb with RETURNING reports the rows it changed, with and
+    // without a display limit: the limit caps returned rows, not the count.
     let ret = p.query("INSERT INTO live_q1 VALUES (4,'d') RETURNING id, v");
     assert_eq!(ret["result"]["rows"], json!([[4, "d"]]), "{ret}");
+    assert_eq!(ret["result"]["affected_rows"], 1, "{ret}");
+    let capped = p.call(
+        "execute_query",
+        json!({"query": "INSERT INTO live_q1 VALUES (5,'e'),(6,'f'),(7,'g') RETURNING id", "limit": 1}),
+    );
+    assert_eq!(capped["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["result"]["truncated"], true, "{capped}");
+    assert_eq!(capped["result"]["affected_rows"], 3, "{capped}");
+
+    let ret = p.query("UPDATE live_q1 SET v = 'y' WHERE id <= 3 RETURNING id");
+    assert_eq!(ret["result"]["rows"].as_array().unwrap().len(), 3, "{ret}");
+    assert_eq!(ret["result"]["affected_rows"], 3, "{ret}");
+    let capped = p.call(
+        "execute_query",
+        json!({"query": "UPDATE live_q1 SET v = 'y' RETURNING id", "limit": 1}),
+    );
+    assert_eq!(capped["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["result"]["truncated"], true, "{capped}");
+    assert_eq!(capped["result"]["affected_rows"], 7, "{capped}");
+
+    // UPSERT counts both the row it updates and the row it inserts.
+    let ret = p.query("UPSERT INTO live_q1 VALUES (1,'u1'),(8,'h') RETURNING id");
+    assert_eq!(ret["result"]["rows"].as_array().unwrap().len(), 2, "{ret}");
+    assert_eq!(ret["result"]["affected_rows"], 2, "{ret}");
+    let capped = p.call(
+        "execute_query",
+        json!({"query": "UPSERT INTO live_q1 VALUES (2,'u2'),(3,'u3'),(9,'i') RETURNING id", "limit": 1}),
+    );
+    assert_eq!(capped["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["result"]["truncated"], true, "{capped}");
+    assert_eq!(capped["result"]["affected_rows"], 3, "{capped}");
+
+    // A DELETE ... RETURNING that actually deletes rows, not only a
+    // zero-match one (which would pass even if it always reported zero).
+    let ret = p.query("DELETE FROM live_q1 WHERE id >= 8 RETURNING id");
+    assert_eq!(ret["result"]["rows"].as_array().unwrap().len(), 2, "{ret}");
+    assert_eq!(ret["result"]["affected_rows"], 2, "{ret}");
+    let capped = p.call(
+        "execute_query",
+        json!({"query": "DELETE FROM live_q1 WHERE id >= 5 RETURNING id", "limit": 1}),
+    );
+    assert_eq!(capped["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["result"]["truncated"], true, "{capped}");
+    assert_eq!(capped["result"]["affected_rows"], 3, "{capped}");
+    let none = p.query("DELETE FROM live_q1 WHERE id = 99 RETURNING id");
+    assert_eq!(none["result"]["affected_rows"], 0, "{none}");
     let del = p.query("DELETE FROM live_q1");
     assert_eq!(del["result"]["affected_rows"], 4);
     p.query("DROP TABLE live_q1");
