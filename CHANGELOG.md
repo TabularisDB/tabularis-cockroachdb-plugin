@@ -4,8 +4,10 @@ All notable changes to this project are documented in this file. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-Each release needs a `## [X.Y.Z]` section before its tag is pushed: the
-release workflow publishes that section as the GitHub release notes.
+Before pushing a release tag, add a nonempty section whose heading matches
+that tag without its leading `v`. Use `## [X.Y.Z]` for `vX.Y.Z` and
+`## [X.Y.Z-rc.1]` for `vX.Y.Z-rc.1`. The workflow publishes that section
+as the GitHub release notes.
 
 ## [Unreleased]
 
