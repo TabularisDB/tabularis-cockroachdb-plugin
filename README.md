@@ -350,16 +350,23 @@ version.
 | `docs`, `style`, `chore`, `test`, `ci`, `build` | none |
 | any type with `!` or a `BREAKING CHANGE:` footer | major |
 
-Releases are cut by pushing a `vX.Y.Z` tag (a pre-release such as
-`v0.1.0-alpha.1` is flagged as one automatically). The tag must equal the
-`.tabularium` version, and `CHANGELOG.md` must contain a `## [X.Y.Z]`
-section, which becomes the release notes. To cut a release:
+To cut a release, push a tag with `v` followed by the full `.tabularium`
+version. A suffix such as `-rc.1` marks a prerelease. The release workflow
+uses the section in `CHANGELOG.md` whose heading matches the tag without
+its leading `v`, including any prerelease suffix. The section must contain
+release notes. For example, `v0.1.0-rc.1` uses:
+
+```markdown
+## [0.1.0-rc.1]
+
+- Describe a change included in this release candidate.
+```
 
 1. In one PR, set the version in `.tabularium` and `Cargo.toml` (then run
-   `cargo build` so `Cargo.lock` follows) and move the `[Unreleased]` notes
-   into a new `## [X.Y.Z]` section of `CHANGELOG.md`.
-2. After it merges, tag that commit and push the tag:
-   `git tag vX.Y.Z && git push origin vX.Y.Z`.
+   `cargo build` so `Cargo.lock` follows). Move the `[Unreleased]` notes
+   into the matching version section of `CHANGELOG.md`.
+2. After it merges, tag that commit and push the matching tag. For a stable
+   release, use `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 ## Architecture Documents
 

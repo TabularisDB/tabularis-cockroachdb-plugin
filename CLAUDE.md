@@ -65,6 +65,7 @@ docker run -d --name crdb -p 26257:26257 -p 8080:8080 \
   parsing, EXPLAIN parsing) gets unit tests in a sibling `_tests.rs` file.
   Behavior that depends on the server goes in `tests/live_db.rs`, which CI
   runs against a real CockroachDB node.
-- **PR titles and versioning**: Conventional Commits titles plus one
-  `prerelease:alpha|beta|rc|stable` label, both enforced by CI. See the
-  README's "Contributing: PR Titles & Versioning".
+- **PR titles and versioning**: Use a Conventional Commits title. The version
+  suggestion defaults to `stable`. Use `prerelease:alpha`, `prerelease:beta`,
+  or `prerelease:rc` only to opt into a preview. See the README's
+  "Contributing: PR Titles & Versioning".
