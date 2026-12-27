@@ -291,12 +291,17 @@ ORDER BY r.routine_name
 
 ## Triggers
 
-Gated on v24.3 (`CrdbVersion::supports_triggers`); before that the list is empty and
-`create_trigger` returns an error that names the version.
+Creating or dropping a trigger requires v24.3 or newer. Browsing triggers
+or reading their definitions requires v24.3.3 or newer. Before v24.3,
+`get_triggers` returns an empty list. `create_trigger` and
+`get_trigger_definition` return a version error. On v24.3.0–v24.3.2,
+`get_triggers` and `get_trigger_definition` report that browsing needs
+v24.3.3 or newer.
 
-What is reliable, checked on v24.3 and the latest release (the catalogs are not):
+What is reliable on v24.3.3 and later patches in the v24.3 series, compared
+with the latest release:
 
-| Source | v24.3 | Latest |
+| Source | v24.3.3+ (v24.3 series) | Latest |
 | --- | --- | --- |
 | `SHOW TRIGGERS FROM <table>` (`trigger_name`, `enabled`) | works | works |
 | `SHOW CREATE TRIGGER <name> ON <table>` | works | works |
