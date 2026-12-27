@@ -14,6 +14,10 @@ honest. Every flag set to `true` has all of them implemented.
 | `routines` | `true` | `get_routines`, `get_routine_parameters`, `get_routine_definition` (v22.2+) | 7 |
 | `routine_management` | `true` | `build_routine_call_sql`, `routine_create_template`, `drop_routine` | 7 |
 | `triggers` | `true` | `get_triggers`, `get_trigger_definition`, `create_trigger`, `drop_trigger`, all gated on v24.3. See [Triggers](./02-introspection.md#triggers). | 7 |
+| `server_sessions` | `true` | `list_server_sessions`, `cancel_server_session`, `terminate_server_session` | |
+| `file_based` | `false` | Network connection, not a database file | |
+| `folder_based` | `false` | Network connection, not a database folder | |
+| `no_connection_required` | `false` | A server connection is required | |
 | `connection_string` | `true` | URI parsing, see [01](./01-connection.md) | 1 |
 | `connection_uri_schemes` | `cockroachdb`, `cockroach` | | 1 |
 | `identifier_quote` | `"` | | |
@@ -33,10 +37,24 @@ honest. Every flag set to `true` has all of them implemented.
 | `table_query_templates` | `false` | Flip if CockroachDB-specific SELECT/UPDATE/DELETE templates are added (`AS OF SYSTEM TIME`, `UPSERT`) | later |
 | `drop_table_sql` | `false` | Flip after `get_drop_table_sql` returns `DROP TABLE ... CASCADE` | later |
 
-Not declared, so the host keeps its defaults: `file_based`, `folder_based`,
-`in_memory`, `no_connection_required`, `single_database` (all false),
+Not declared, so the host keeps its defaults: `in_memory`, `single_database`
+(both false),
 `connection_uri` (false: the decomposed fields are enough; the driver reads
 `options` from `connection_uri` when it is present).
+
+## Server sessions
+
+The `server_sessions` capability enables three RPC methods:
+
+- `list_server_sessions` lists cluster sessions using `SHOW CLUSTER SESSIONS`,
+  excludes the observer session and marks the selected connection's live
+  sessions as current.
+- `cancel_server_session` cancels running queries for the specified session
+  via `CANCEL QUERIES` and leaves the session connected.
+- `terminate_server_session` ends the specified session via `CANCEL SESSION`.
+
+The cancellation and termination handlers validate the session ID as
+1–64 ASCII hexadecimal digits. Server permissions and errors still apply.
 
 ## Version-dependent capabilities
 
@@ -82,9 +100,9 @@ pools created afterwards.
 - Disabling foreign key checks for a session.
 - Server-side query progress.
 
-These are host features that have no CockroachDB equivalent. Return an
-explicit "not supported" error if the host calls a related method, not an
-empty result.
+These host features are not implemented by this driver. Unknown RPC method
+names return JSON-RPC error code `-32601` with the message
+`Method not found: {method}` rather than an empty result.
 
 ## Minimum host version
 
