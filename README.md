@@ -57,6 +57,7 @@ gets wrong. This plugin handles those differences natively.
 - [How It Works](#how-it-works)
 - [Building from Source](#building-from-source)
 - [Development](#development)
+- [Start Here: Contributing](#start-here-contributing)
 - [Architecture Documents](#architecture-documents)
 - [Maintainers](#maintainers)
 - [License](#license)
@@ -330,6 +331,25 @@ CI therefore also sets `REQUIRE_LIVE_DB=1`, which turns a missing host into a
 failure, and runs everything against the oldest supported LTS line and the
 latest CockroachDB image. See
 [`docs/architecture/09-testing.md`](./docs/architecture/09-testing.md).
+
+## Start Here: Contributing
+
+New to the plugin? Try one of these starter issues:
+
+| Issue | Where to start | What done looks like |
+| --- | --- | --- |
+| [#178: Capability docs](https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues/178) | [`08-capabilities.md`](./docs/architecture/08-capabilities.md) | Match the capability table to the manifest and document the session RPCs. |
+| [#184: Test harness docs](https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues/184) | [`09-testing.md`](./docs/architecture/09-testing.md) | Spell out the full Docker image name and list the harness overrides. |
+| [#154: Index column validation](https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues/154) | [`src/handlers/ddl.rs`](./src/handlers/ddl.rs) | Reject malformed input and test that valid column lists keep their order. |
+
+The docs tasks don't need Rust or a database. For #154, start with a Rust
+regression test; you don't need CockroachDB to get started. If one of these
+issues is closed, see the [open good first issues][good-first-issues].
+
+Read the [contributor quickstart](./CONTRIBUTING.md) for setup and tests.
+Draft PRs and setup questions are welcome.
+
+[good-first-issues]: https://github.com/TabularisDB/tabularis-cockroachdb-plugin/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22
 
 ### Contributing: PR Titles & Versioning
 
