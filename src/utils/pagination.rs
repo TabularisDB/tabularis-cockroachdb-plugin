@@ -169,20 +169,31 @@ pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql 
     Ok(Some(format!("{base} LIMIT {fetch_count} OFFSET {offset}")))
 }
 
+/// Strip trailing comments and semicolons before embedding a single statement.
+pub(crate) fn subquery_body(query: &str) -> Option<&str> {
+    let (code, end) = code_tokens(query)?;
+    // CockroachDB only accepts data-modifying CTEs at the top level.
+    if end == 0 || crate::sqlkind::with_ctes_require_top_level(query) {
+        return None;
+    }
+    // AS OF SYSTEM TIME would also have to be repeated on the outer query.
+    if code.windows(4).any(|tokens| {
+        tokens
+            .iter()
+            .zip(["AS", "OF", "SYSTEM", "TIME"])
+            .all(|(t, word)| matches!(&t.kind, Kind::Word(w) if w == word))
+    }) {
+        return None;
+    }
+    Some(&query[..code[end - 1].end])
+}
+
 /// Form 2: the whole statement as a subquery. The statement goes on its own
 /// lines, so a comment inside it cannot reach the clause that follows.
 pub fn wrap_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql {
-    let Some((code, end)) = code_tokens(query) else {
+    let Some(inner) = subquery_body(query) else {
         return Ok(None);
     };
-    if end == 0 {
-        return Ok(None);
-    }
-    // CockroachDB only accepts data-modifying CTEs at the top level.
-    if crate::sqlkind::with_ctes_require_top_level(query) {
-        return Ok(None);
-    }
-    let inner = &query[..code[end - 1].end];
     let offset = page_offset(page, page_size)?;
     Ok(Some(format!(
         "SELECT * FROM (\n{inner}\n) AS tabularis_page LIMIT {} OFFSET {offset}",

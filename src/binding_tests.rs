@@ -164,6 +164,15 @@ fn floats() {
 }
 
 #[test]
+fn float4_binding_preserves_values_between_adjacent_f32s() {
+    for key in [json!(16777217), json!("16777217")] {
+        let bound = bind(key, "FLOAT4");
+        assert_eq!(ty(&bound), Type::FLOAT8);
+        assert_eq!(wire(&bound), 16_777_217_f64.to_be_bytes());
+    }
+}
+
+#[test]
 fn booleans() {
     for (v, expect) in [
         (json!(true), 1u8),

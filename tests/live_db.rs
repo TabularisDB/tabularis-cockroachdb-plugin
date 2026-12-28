@@ -2010,6 +2010,88 @@ fn values_that_do_not_fit_the_column_are_refused_not_shortened() {
 }
 
 #[test]
+fn float4_keys_keep_their_stored_precision() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_float_keys",
+        "k FLOAT4 PRIMARY KEY, note STRING",
+    );
+    p.query("INSERT INTO live_float_keys VALUES (16777216, 'first'), (16777217, 'second')");
+
+    let read = "SELECT note FROM live_float_keys ORDER BY k";
+    for (key, note) in [(json!(16777217), "number"), (json!("16777217"), "string")] {
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_float_keys", "pk_map": {"k": key}, "col_name": "note", "new_val": note}),
+        );
+        assert_eq!(r["result"], 1, "{r}");
+        assert_eq!(rows_of(&mut p, read), [json!(["first"]), json!([note])]);
+    }
+    p.query("DROP TABLE live_float_keys");
+}
+
+#[test]
+fn a_float4_key_from_the_grid_cannot_delete_its_neighbour() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_float_grid",
+        "n INT8, k FLOAT4, note STRING, PRIMARY KEY (n, k)",
+    );
+    p.query(
+        "INSERT INTO live_float_grid VALUES (1, 16777216, 'first'), (1, 16777217, 'second'), \
+         (2, 16777216, 'other')",
+    );
+
+    let grid = rows_of(
+        &mut p,
+        "SELECT n, k FROM live_float_grid ORDER BY n, k; -- grid",
+    );
+    assert_eq!(grid[0][1].as_f64(), Some(16777216.0));
+    assert_eq!(grid[1][1].as_f64(), Some(16777217.0));
+    let r = p.call(
+        "delete_record",
+        json!({"table": "live_float_grid", "pk_map": {"n": grid[1][0], "k": grid[1][1]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    assert_eq!(
+        rows_of(&mut p, "SELECT note FROM live_float_grid ORDER BY n, k"),
+        [json!(["first"]), json!(["other"])]
+    );
+    p.query("DROP TABLE live_float_grid");
+}
+
+#[test]
+fn float4_projection_preserves_order_column_names_and_pagination() {
+    let Some(mut p) = Plugin::start() else { return };
+    let sql = "SELECT k::FLOAT4 AS k, k AS k FROM (VALUES (16777216), (16777217), (16777218)) \
+               AS t(k) ORDER BY 2 DESC";
+    let result = p.call("execute_query", json!({"query": sql, "limit": 2}));
+    let page = &result["result"];
+    assert_eq!(page["columns"], json!(["k", "k"]));
+    assert_eq!(
+        page["rows"],
+        json!([[16777218.0, 16777218], [16777217.0, 16777217]])
+    );
+    assert_eq!(page["pagination"]["has_more"], true);
+    let next = p.call(
+        "execute_query",
+        json!({"query": sql, "limit": 2, "page": 2}),
+    );
+    assert_eq!(next["result"]["rows"], json!([[16777216.0, 16777216]]));
+    assert_eq!(next["result"]["pagination"]["has_more"], false);
+}
+
+#[test]
+fn float4_historical_reads_stay_at_the_top_level() {
+    let Some(mut p) = Plugin::start() else { return };
+    let sql =
+        "SELECT k::FLOAT4 FROM (VALUES (1.5)) AS data(k) AS /* snapshot */ OF SYSTEM TIME '-1s'";
+    assert_eq!(rows_of(&mut p, sql), [json!([1.5])]);
+}
+
+#[test]
 fn a_row_key_that_does_not_fit_the_column_matches_no_row() {
     let Some(mut p) = Plugin::start() else { return };
     for (sql_type, stored, others) in [
