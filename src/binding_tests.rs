@@ -164,6 +164,34 @@ fn floats() {
 }
 
 #[test]
+fn a_float_beyond_the_float8_range_is_refused() {
+    let number = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    for text in ["1e400", "-1e400", "1.7976931348623159e308"] {
+        for value in [json!(text), json!(format!(" {text} ")), number(text)] {
+            for column_type in ["FLOAT8", "FLOAT4"] {
+                assert!(
+                    bind_value(value.clone(), 1, &opts(column_type)).is_err(),
+                    "{value} as {column_type}"
+                );
+            }
+        }
+    }
+    let float = |value| f64::from_be_bytes(wire(&bind(value, "FLOAT8")).try_into().unwrap());
+    for (text, max) in [
+        ("1.7976931348623157e308", f64::MAX),
+        ("-1.7976931348623157e308", f64::MIN),
+    ] {
+        assert_eq!(float(json!(text)), max);
+        assert_eq!(float(number(text)), max);
+    }
+    for text in ["Infinity", "+Infinity", "inf", "+inf", "INF"] {
+        assert_eq!(float(json!(text)), f64::INFINITY, "{text}");
+        assert_eq!(float(json!(format!(" {text} "))), f64::INFINITY, "{text}");
+    }
+    assert_eq!(float(json!("-inf")), f64::NEG_INFINITY);
+}
+
+#[test]
 fn booleans() {
     for (v, expect) in [
         (json!(true), 1u8),

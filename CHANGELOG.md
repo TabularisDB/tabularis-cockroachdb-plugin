@@ -26,6 +26,9 @@ as the GitHub release notes.
   instead of storing a shortened one, and compare a row key without shortening
   or rounding it to the column's length or precision (`BIT(3)`, `DECIMAL(5,2)`,
   `TIMESTAMP(3)`). Such a key could update or delete a different row (#149).
+- Reject a numeric string beyond the `FLOAT8` range (`1e400`) instead of binding
+  it as infinity. As a row key it could update or delete the row stored under
+  `Infinity` (#150).
 
 ## [2.0.2] - 2026-12-22
 
