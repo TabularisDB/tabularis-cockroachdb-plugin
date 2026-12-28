@@ -13,7 +13,7 @@ honest. Every flag set to `true` has all of them implemented.
 | `materialized_views` | `true` | `get_materialized_views`, `get_materialized_view_columns`, `get_materialized_view_definition`, `refresh_materialized_view` | 7 |
 | `routines` | `true` | `get_routines`, `get_routine_parameters`, `get_routine_definition` (v22.2+) | 7 |
 | `routine_management` | `true` | `build_routine_call_sql`, `routine_create_template`, `drop_routine` | 7 |
-| `triggers` | `true` | `get_triggers`, `get_trigger_definition`, `create_trigger`, `drop_trigger`, all gated on v24.3. See [Triggers](./02-introspection.md#triggers). | 7 |
+| `triggers` | `true` | `create_trigger` and `drop_trigger` need v24.3 or newer. `get_triggers` and `get_trigger_definition` need v24.3.3 or newer to browse. See [Triggers](./02-introspection.md#triggers). | 7 |
 | `server_sessions` | `true` | `list_server_sessions`, `cancel_server_session`, `terminate_server_session` | |
 | `file_based` | `false` | Network connection, not a database file | |
 | `folder_based` | `false` | Network connection, not a database folder | |

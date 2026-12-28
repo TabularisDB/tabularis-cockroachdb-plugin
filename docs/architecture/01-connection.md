@@ -135,7 +135,8 @@ Features gated on the version, each checked through `CrdbVersion`:
 | `aclexplode`, schema privileges | v22.2 | Before that, return no grants |
 | Stored procedures (`CALL`) | v23.2 | |
 | `READ COMMITTED` isolation | v23.2 | Also needs a cluster setting; see [05](./05-query-execution.md) |
-| Triggers | v24.3 | `triggers` capability; before v24.3 the list is empty and `create_trigger` says so |
+| Trigger creation and drop | v24.3 | `triggers` capability; `create_trigger` returns a version error on older servers |
+| Trigger listing and definitions | v24.3.3 | Listing is empty before v24.3. On v24.3.0–v24.3.2, both browsing methods return an unsupported-version error. |
 | `VECTOR` type | v24.2 | |
 | Vector indexes | v25.2 | Verify on the CI matrix |
 
