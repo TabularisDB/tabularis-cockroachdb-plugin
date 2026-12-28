@@ -11,6 +11,12 @@ as the GitHub release notes.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-28
+
+### Changed
+
+- Update Tokio to 1.55.0 (#199).
+
 ### Fixed
 
 - Report the real `affected_rows` for `INSERT`/`UPDATE`/`DELETE`/`UPSERT`
