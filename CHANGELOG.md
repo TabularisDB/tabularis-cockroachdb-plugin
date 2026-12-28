@@ -11,6 +11,12 @@ as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject a numeric string beyond the `FLOAT8` range (`1e400`) instead of binding
+  it as infinity. As a row key it could update or delete the row stored under
+  `Infinity` (#150).
+
 ## [2.0.3] - 2026-12-28
 
 ### Changed
