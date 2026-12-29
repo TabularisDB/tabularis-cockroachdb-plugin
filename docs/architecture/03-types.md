@@ -43,7 +43,8 @@ built-in types.
 | --- | --- |
 | `INT2` (21), `INT4` (23) | number |
 | `INT8` (20) | number when within ±(2^53 − 1), **string otherwise** |
-| `FLOAT4` (700), `FLOAT8` (701) | number; `NaN`, `Infinity`, `-Infinity` as strings |
+| `FLOAT4` (700) | same as `FLOAT8` when widened on the server; otherwise a display-only string (see below) |
+| `FLOAT8` (701) | number; `NaN`, `Infinity`, `-Infinity` as strings |
 | `DECIMAL` (1700) | string, never a float |
 | `BOOL` (16) | `true` / `false` |
 | `STRING` (25), `VARCHAR` (1043), `CHAR` (1042), `NAME` (19) | string |
@@ -64,6 +65,15 @@ built-in types.
 its low bits in the JavaScript UI, so editing or deleting a row by such a key
 would target the wrong row. Send `INT8` values outside the safe range as
 strings, and accept them back as strings (see binding below).
+
+CockroachDB can store distinct `FLOAT4` values that round to the same
+four-byte wire value. Query execution widens these columns to `FLOAT8` on the
+server when it can safely wrap the query. When it cannot (for example,
+`AS OF SYSTEM TIME`, data-modifying CTEs, or `RETURNING`), non-null scalar
+`FLOAT4` cells are returned as display-only strings such as
+`<approximate FLOAT4: 16777216.0>`. The binder rejects these strings for float
+columns. To retrieve an exact value on these paths, use an explicit
+`::FLOAT8` cast in the select or returning list.
 
 User-defined types (enums) have OIDs above the built-in range. Resolve their
 names once per connection and cache them:

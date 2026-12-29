@@ -2083,12 +2083,83 @@ fn float4_projection_preserves_order_column_names_and_pagination() {
     assert_eq!(next["result"]["pagination"]["has_more"], false);
 }
 
+fn assert_approximate_float4_key_is_refused(p: &mut Plugin, table: &str, key: &Value) {
+    assert_eq!(key, "<approximate FLOAT4: 16777216.0>");
+    let update = p.call(
+        "update_record",
+        json!({"table": table, "pk_map": {"k": key}, "col_name": "note", "new_val": "wrong"}),
+    );
+    let delete = p.call(
+        "delete_record",
+        json!({"table": table, "pk_map": {"k": key}}),
+    );
+    for response in [update, delete] {
+        assert!(response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("approximate FLOAT4 result cannot be used")), "{response}");
+    }
+}
+
 #[test]
-fn float4_historical_reads_stay_at_the_top_level() {
+fn float4_historical_reads_cannot_supply_a_rounded_key() {
     let Some(mut p) = Plugin::start() else { return };
-    let sql =
-        "SELECT k::FLOAT4 FROM (VALUES (1.5)) AS data(k) AS /* snapshot */ OF SYSTEM TIME '-1s'";
-    assert_eq!(rows_of(&mut p, sql), [json!([1.5])]);
+    let table = "live_float_history";
+    fresh_table(&mut p, table, "k FLOAT4 PRIMARY KEY, note STRING");
+    p.query("INSERT INTO live_float_history VALUES (16777216, 'first'), (16777217, 'second')");
+    let timestamp = &rows_of(&mut p, "SELECT cluster_logical_timestamp()")[0][0];
+    let timestamp = timestamp.as_str().unwrap();
+    p.query("UPDATE live_float_history SET note = 'current' WHERE k = 16777217");
+
+    let historical = rows_of(
+        &mut p,
+        &format!(
+            "SELECT k, k::FLOAT8 AS exact_k, note, NULL::FLOAT4 FROM live_float_history \
+         AS /* snapshot */ OF SYSTEM TIME '{timestamp}' ORDER BY k",
+        ),
+    );
+    assert_eq!(historical[1][1], json!(16777217.0));
+    assert_eq!(historical[1][2], "second");
+    assert!(historical[1][3].is_null());
+    assert_approximate_float4_key_is_refused(&mut p, table, &historical[1][0]);
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT k::FLOAT8, note FROM live_float_history ORDER BY k"
+        ),
+        [json!([16777216.0, "first"]), json!([16777217.0, "current"])]
+    );
+    p.query("DROP TABLE live_float_history");
+}
+
+#[test]
+fn float4_write_results_cannot_supply_a_rounded_key() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_float_returning";
+    fresh_table(&mut p, table, "k FLOAT4 PRIMARY KEY, note STRING");
+    p.query("INSERT INTO live_float_returning VALUES (16777216, 'first'), (16777217, 'second')");
+
+    let write = "UPDATE live_float_returning SET note = note || '!' WHERE k = 16777217 \
+                 RETURNING k, k::FLOAT8 AS exact_k";
+    let returned = p.query(write);
+    assert_eq!(returned["result"]["affected_rows"], 1, "{returned}");
+    let cte = p.query(&format!("WITH changed AS ({write}) SELECT * FROM changed"));
+    assert_eq!(cte["result"]["affected_rows"], 0, "{cte}");
+    for response in [returned, cte] {
+        let row = &response["result"]["rows"][0];
+        assert_eq!(row[1], json!(16777217.0), "{response}");
+        assert_approximate_float4_key_is_refused(&mut p, table, &row[0]);
+    }
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT k::FLOAT8, note FROM live_float_returning ORDER BY k"
+        ),
+        [
+            json!([16777216.0, "first"]),
+            json!([16777217.0, "second!!"])
+        ]
+    );
+    p.query("DROP TABLE live_float_returning");
 }
 
 #[test]

@@ -429,7 +429,7 @@ fn live_scalar_types() {
     assert_eq!(r[1], json!(70000));
     assert_eq!(r[2], json!("1152921504606846977"));
     assert_eq!(r[3], json!(1.5));
-    assert_eq!(r[4], json!(0.1));
+    assert_eq!(r[4], json!("<approximate FLOAT4: 0.1>"));
     assert_eq!(r[5], json!("123.450"));
     assert_eq!(r[6], json!("x"));
     assert_eq!(r[7], json!(true));

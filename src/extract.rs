@@ -14,6 +14,8 @@ use crate::utils::blob::encode_blob;
 /// JavaScript's largest exactly representable integer.
 pub const MAX_SAFE_INT: i64 = (1 << 53) - 1;
 
+pub(crate) const APPROXIMATE_FLOAT4_PREFIX: &str = "<approximate FLOAT4: ";
+
 type DecodeResult = Result<Value, String>;
 
 /// Accepts every type and keeps the undecoded bytes.
@@ -632,9 +634,24 @@ pub fn canonical_type_name(ty: &Type) -> String {
     .to_string()
 }
 
-/// Helper for building JSON rows.
+/// Decode a result row without a server-side FLOAT4 projection. Even an
+/// apparently exact f32 can be the rounded image of another stored key. Keep
+/// it visible but never return it as a number or a numeric string.
 pub fn row_to_json(row: &Row) -> Vec<Value> {
-    (0..row.len()).map(|i| cell_to_json(row, i)).collect()
+    row.columns()
+        .iter()
+        .enumerate()
+        .map(|(i, column)| {
+            let value = cell_to_json(row, i);
+            if column.type_() != &Type::FLOAT4 || value.is_null() {
+                return value;
+            }
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            Value::String(format!("{APPROXIMATE_FLOAT4_PREFIX}{text}>"))
+        })
+        .collect()
 }
 
 /// Column name -> value, for handlers that want objects.

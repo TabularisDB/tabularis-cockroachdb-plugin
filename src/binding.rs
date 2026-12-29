@@ -19,6 +19,7 @@ use serde_json::Value;
 use tokio_postgres::types::{to_sql_checked, IsNull, ToSql, Type};
 
 use crate::error::PluginError;
+use crate::extract::APPROXIMATE_FLOAT4_PREFIX;
 use crate::utils::blob::{decode_blob, resolve_blob_file_ref, DEFAULT_MAX_BLOB_SIZE};
 use crate::utils::identifiers::quote_identifier;
 
@@ -551,6 +552,11 @@ fn bind_string(
             }
         }
         Some(Kind::Float(_)) => {
+            if s.trim_start().starts_with(APPROXIMATE_FLOAT4_PREFIX) {
+                return Err(err(
+                    "approximate FLOAT4 result cannot be used as a value; cast the source column to FLOAT8 to retrieve the exact value",
+                ));
+            }
             let f: f64 = s
                 .trim()
                 .parse()
