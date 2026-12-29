@@ -164,6 +164,15 @@ fn floats() {
 }
 
 #[test]
+fn float4_binding_preserves_values_between_adjacent_f32s() {
+    for key in [json!(16777217), json!("16777217")] {
+        let bound = bind(key, "FLOAT4");
+        assert_eq!(ty(&bound), Type::FLOAT8);
+        assert_eq!(wire(&bound), 16_777_217_f64.to_be_bytes());
+    }
+}
+
+#[test]
 fn a_float_beyond_the_float8_range_is_refused() {
     let number = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     for text in ["1e400", "-1e400", "1.7976931348623159e308"] {

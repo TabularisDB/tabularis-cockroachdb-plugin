@@ -19,6 +19,7 @@ use serde_json::Value;
 use tokio_postgres::types::{to_sql_checked, IsNull, ToSql, Type};
 
 use crate::error::PluginError;
+use crate::extract::APPROXIMATE_FLOAT4_PREFIX;
 use crate::utils::blob::{decode_blob, resolve_blob_file_ref, DEFAULT_MAX_BLOB_SIZE};
 use crate::utils::identifiers::quote_identifier;
 
@@ -357,7 +358,10 @@ fn bind_int(v: i64, idx: usize, kind: Option<Kind>) -> Result<BoundValue, Plugin
 
 fn bind_float(v: f64, idx: usize, kind: Option<Kind>) -> BoundValue {
     match kind {
-        Some(Kind::Float(4)) => plain(idx, Box::new(v as f32), Type::FLOAT4),
+        // A rounded predicate can match a different row and still affect exactly one.
+        Some(Kind::Float(4)) if f64::from(v as f32) == v => {
+            plain(idx, Box::new(v as f32), Type::FLOAT4)
+        }
         _ => plain(idx, Box::new(v), Type::FLOAT8),
     }
 }
@@ -548,6 +552,11 @@ fn bind_string(
             }
         }
         Some(Kind::Float(_)) => {
+            if s.trim_start().starts_with(APPROXIMATE_FLOAT4_PREFIX) {
+                return Err(err(
+                    "approximate FLOAT4 result cannot be used as a value; cast the source column to FLOAT8 to retrieve the exact value",
+                ));
+            }
             let f: f64 = s
                 .trim()
                 .parse()

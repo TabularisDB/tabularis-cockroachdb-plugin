@@ -2010,6 +2010,159 @@ fn values_that_do_not_fit_the_column_are_refused_not_shortened() {
 }
 
 #[test]
+fn float4_keys_keep_their_stored_precision() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_float_keys",
+        "k FLOAT4 PRIMARY KEY, note STRING",
+    );
+    p.query("INSERT INTO live_float_keys VALUES (16777216, 'first'), (16777217, 'second')");
+
+    let read = "SELECT note FROM live_float_keys ORDER BY k";
+    for (key, note) in [(json!(16777217), "number"), (json!("16777217"), "string")] {
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_float_keys", "pk_map": {"k": key}, "col_name": "note", "new_val": note}),
+        );
+        assert_eq!(r["result"], 1, "{r}");
+        assert_eq!(rows_of(&mut p, read), [json!(["first"]), json!([note])]);
+    }
+    p.query("DROP TABLE live_float_keys");
+}
+
+#[test]
+fn a_float4_key_from_the_grid_cannot_delete_its_neighbour() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_float_grid",
+        "n INT8, k FLOAT4, note STRING, PRIMARY KEY (n, k)",
+    );
+    p.query(
+        "INSERT INTO live_float_grid VALUES (1, 16777216, 'first'), (1, 16777217, 'second'), \
+         (2, 16777216, 'other')",
+    );
+
+    let grid = rows_of(
+        &mut p,
+        "SELECT n, k FROM live_float_grid ORDER BY n, k; -- grid",
+    );
+    assert_eq!(grid[0][1].as_f64(), Some(16777216.0));
+    assert_eq!(grid[1][1].as_f64(), Some(16777217.0));
+    let r = p.call(
+        "delete_record",
+        json!({"table": "live_float_grid", "pk_map": {"n": grid[1][0], "k": grid[1][1]}}),
+    );
+    assert_eq!(r["result"], 1, "{r}");
+    assert_eq!(
+        rows_of(&mut p, "SELECT note FROM live_float_grid ORDER BY n, k"),
+        [json!(["first"]), json!(["other"])]
+    );
+    p.query("DROP TABLE live_float_grid");
+}
+
+#[test]
+fn float4_projection_preserves_order_column_names_and_pagination() {
+    let Some(mut p) = Plugin::start() else { return };
+    let sql = "SELECT k::FLOAT4 AS k, k AS k FROM (VALUES (16777216), (16777217), (16777218)) \
+               AS t(k) ORDER BY 2 DESC";
+    let result = p.call("execute_query", json!({"query": sql, "limit": 2}));
+    let page = &result["result"];
+    assert_eq!(page["columns"], json!(["k", "k"]));
+    assert_eq!(
+        page["rows"],
+        json!([[16777218.0, 16777218], [16777217.0, 16777217]])
+    );
+    assert_eq!(page["pagination"]["has_more"], true);
+    let next = p.call(
+        "execute_query",
+        json!({"query": sql, "limit": 2, "page": 2}),
+    );
+    assert_eq!(next["result"]["rows"], json!([[16777216.0, 16777216]]));
+    assert_eq!(next["result"]["pagination"]["has_more"], false);
+}
+
+fn assert_approximate_float4_key_is_refused(p: &mut Plugin, table: &str, key: &Value) {
+    assert_eq!(key, "<approximate FLOAT4: 16777216.0>");
+    let update = p.call(
+        "update_record",
+        json!({"table": table, "pk_map": {"k": key}, "col_name": "note", "new_val": "wrong"}),
+    );
+    let delete = p.call(
+        "delete_record",
+        json!({"table": table, "pk_map": {"k": key}}),
+    );
+    for response in [update, delete] {
+        assert!(response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("approximate FLOAT4 result cannot be used")), "{response}");
+    }
+}
+
+#[test]
+fn float4_historical_reads_cannot_supply_a_rounded_key() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_float_history";
+    fresh_table(&mut p, table, "k FLOAT4 PRIMARY KEY, note STRING");
+    p.query("INSERT INTO live_float_history VALUES (16777216, 'first'), (16777217, 'second')");
+    let timestamp = &rows_of(&mut p, "SELECT cluster_logical_timestamp()")[0][0];
+    let timestamp = timestamp.as_str().unwrap();
+    p.query("UPDATE live_float_history SET note = 'current' WHERE k = 16777217");
+
+    let historical = rows_of(
+        &mut p,
+        &format!(
+            "SELECT k, k::FLOAT8 AS exact_k, note, NULL::FLOAT4 FROM live_float_history \
+         AS /* snapshot */ OF SYSTEM TIME '{timestamp}' ORDER BY k",
+        ),
+    );
+    assert_eq!(historical[1][1], json!(16777217.0));
+    assert_eq!(historical[1][2], "second");
+    assert!(historical[1][3].is_null());
+    assert_approximate_float4_key_is_refused(&mut p, table, &historical[1][0]);
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT k::FLOAT8, note FROM live_float_history ORDER BY k"
+        ),
+        [json!([16777216.0, "first"]), json!([16777217.0, "current"])]
+    );
+    p.query("DROP TABLE live_float_history");
+}
+
+#[test]
+fn float4_write_results_cannot_supply_a_rounded_key() {
+    let Some(mut p) = Plugin::start() else { return };
+    let table = "live_float_returning";
+    fresh_table(&mut p, table, "k FLOAT4 PRIMARY KEY, note STRING");
+    p.query("INSERT INTO live_float_returning VALUES (16777216, 'first'), (16777217, 'second')");
+
+    let write = "UPDATE live_float_returning SET note = note || '!' WHERE k = 16777217 \
+                 RETURNING k, k::FLOAT8 AS exact_k";
+    let returned = p.query(write);
+    assert_eq!(returned["result"]["affected_rows"], 1, "{returned}");
+    let cte = p.query(&format!("WITH changed AS ({write}) SELECT * FROM changed"));
+    assert_eq!(cte["result"]["affected_rows"], 0, "{cte}");
+    for response in [returned, cte] {
+        let row = &response["result"]["rows"][0];
+        assert_eq!(row[1], json!(16777217.0), "{response}");
+        assert_approximate_float4_key_is_refused(&mut p, table, &row[0]);
+    }
+    assert_eq!(
+        rows_of(
+            &mut p,
+            "SELECT k::FLOAT8, note FROM live_float_returning ORDER BY k"
+        ),
+        [
+            json!([16777216.0, "first"]),
+            json!([16777217.0, "second!!"])
+        ]
+    );
+    p.query("DROP TABLE live_float_returning");
+}
+
+#[test]
 fn a_float_beyond_the_float8_range_does_not_become_infinity() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(

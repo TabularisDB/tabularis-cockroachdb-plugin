@@ -15,6 +15,7 @@
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use tokio_postgres::{types::Type, Statement};
 
 use crate::cancel;
 use crate::client::{self, Connection, Object, PoolKind};
@@ -28,7 +29,7 @@ use crate::session;
 use crate::settings;
 use crate::sqlkind::{self, TransactionEffect};
 use crate::utils::identifiers::quote_identifier;
-use crate::utils::pagination::paginate_query;
+use crate::utils::pagination::{paginate_query, subquery_body};
 
 pub async fn test_connection(id: Value, params: &Value) -> Value {
     let conn = ConnectionParams::from_value(inner_params(params));
@@ -84,6 +85,52 @@ fn result_value(
     })
 }
 
+/// CockroachDB stores FLOAT4 at double precision, but its binary result
+/// rounds to f32. Append widened copies on the server before losing a key.
+async fn project_float4(
+    client: &Object,
+    sql: &str,
+    stmt: Statement,
+) -> Result<(Statement, Option<Vec<usize>>), QueryError> {
+    let columns = stmt.columns();
+    if !columns.iter().any(|c| c.type_() == &Type::FLOAT4) || !sqlkind::supports_trailing_limit(sql)
+    {
+        return Ok((stmt, None));
+    }
+    let Some(inner) = subquery_body(sql) else {
+        return Ok((stmt, None));
+    };
+    // Column labels can repeat, even "ordinality". Use positions for both
+    // the widened fields and the ordinal that preserves the input order.
+    let ordinal = columns.len() + 1;
+    let mut casts = Vec::new();
+    let mut indices: Vec<_> = (0..columns.len()).collect();
+    for (i, column) in columns.iter().enumerate() {
+        if column.type_() == &Type::FLOAT4 {
+            casts.push(format!("(t.*).@{}::FLOAT8", i + 1));
+            indices[i] = columns.len() + casts.len();
+        }
+    }
+    let query = format!(
+        "SELECT t.*, {} FROM (\n{inner}\n) WITH ORDINALITY AS t ORDER BY {ordinal}",
+        casts.join(", ")
+    );
+    let widened = client.prepare(&query).await?;
+    // A SELECT * may have changed shape between the two preparations.
+    if widened.columns().len() != ordinal + casts.len()
+        || columns
+            .iter()
+            .zip(widened.columns())
+            .any(|(a, b)| a.name() != b.name() || a.type_() != b.type_())
+    {
+        return Err(QueryError {
+            message: "Result columns changed while preparing the query".to_owned(),
+            sqlstate: None,
+        });
+    }
+    Ok((widened, Some(indices)))
+}
+
 /// Run one statement once. A statement that describes no columns is a
 /// command (`affected_rows` from the command tag); otherwise its rows are
 /// decoded. Pagination appends `LIMIT n+1 OFFSET m` to statements whose
@@ -123,6 +170,7 @@ async fn exec_once(
         .iter()
         .map(|c| c.name().to_string())
         .collect();
+    let (stmt, indices) = project_float4(client, &sql, stmt).await?;
     let rows = client.query(&stmt, &[]).await?;
 
     let cap = if paginated {
@@ -137,7 +185,12 @@ async fn exec_once(
     };
     let json_rows: Vec<Value> = kept
         .iter()
-        .map(|r| Value::Array(extract::row_to_json(r)))
+        .map(|r| {
+            Value::Array(match &indices {
+                Some(map) => map.iter().map(|&i| extract::cell_to_json(r, i)).collect(),
+                None => extract::row_to_json(r),
+            })
+        })
         .collect();
     let pagination = if paginated {
         json!({ "page": page, "page_size": page_size, "total_rows": null, "has_more": truncated })
