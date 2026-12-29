@@ -2092,6 +2092,72 @@ fn float4_historical_reads_stay_at_the_top_level() {
 }
 
 #[test]
+fn a_float_beyond_the_float8_range_does_not_become_infinity() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_float",
+        "k FLOAT8 PRIMARY KEY, v FLOAT8, note STRING",
+    );
+    for (key, note) in [("Infinity", "plus"), ("-Infinity", "minus"), ("NaN", "nan")] {
+        let r = p.call(
+            "insert_record",
+            json!({"table": "live_float", "data": {"k": key, "v": 1.5, "note": note}}),
+        );
+        assert_eq!(r["result"], 1, "{key}: {r}");
+    }
+    let read = "SELECT k, v, note FROM live_float ORDER BY note";
+    let kept = rows_of(&mut p, read);
+
+    for text in ["1e400", "-1e400"] {
+        for (method, params) in [
+            (
+                "update_record",
+                json!({"pk_map": {"k": text}, "col_name": "note", "new_val": "wrong"}),
+            ),
+            ("delete_record", json!({"pk_map": {"k": text}})),
+            (
+                "update_record",
+                json!({"pk_map": {"k": "Infinity"}, "col_name": "v", "new_val": text}),
+            ),
+            (
+                "insert_record",
+                json!({"data": {"k": text, "note": "wrong"}}),
+            ),
+            ("insert_record", json!({"data": {"k": 1, "v": text}})),
+        ] {
+            let mut params = params;
+            params["table"] = json!("live_float");
+            let r = p.call(method, params.clone());
+            let msg = r["error"]["message"].as_str().unwrap_or_default();
+            assert!(msg.contains("out of range"), "{method} {params}: {r}");
+            assert_eq!(rows_of(&mut p, read), kept, "{method} {params}");
+        }
+    }
+
+    for (key, value) in [
+        ("Infinity", "1.7976931348623157e308"),
+        ("-Infinity", "-Infinity"),
+        ("NaN", "NaN"),
+    ] {
+        let r = p.call(
+            "update_record",
+            json!({"table": "live_float", "pk_map": {"k": key}, "col_name": "v", "new_val": value}),
+        );
+        assert_eq!(r["result"], 1, "{key}: {r}");
+    }
+    assert_eq!(
+        rows_of(&mut p, "SELECT v::STRING FROM live_float ORDER BY note"),
+        [
+            json!(["-Infinity"]),
+            json!(["NaN"]),
+            json!(["1.7976931348623157e+308"])
+        ]
+    );
+    p.query("DROP TABLE live_float");
+}
+
+#[test]
 fn a_row_key_that_does_not_fit_the_column_matches_no_row() {
     let Some(mut p) = Plugin::start() else { return };
     for (sql_type, stored, others) in [

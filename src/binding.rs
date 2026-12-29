@@ -555,6 +555,11 @@ fn bind_string(
                 .trim()
                 .parse()
                 .map_err(|_| err(format!("cannot bind '{s}' as a float")))?;
+            // Rust reads a number beyond the range as infinity. Only the words
+            // for infinity, which have no digits, may mean it.
+            if f.is_infinite() && s.bytes().any(|b| b.is_ascii_digit()) {
+                return Err(err(format!("'{s}' is out of range for FLOAT8")));
+            }
             Ok(bind_float(f, idx, kind))
         }
         Some(Kind::Uuid) => parse_uuid(&s)

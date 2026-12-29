@@ -2,15 +2,15 @@
 
 ## Status
 
-Stable (`2.0.2`). Connection and TLS, schema browsing, result decoding,
+Stable (`2.0.3`). Connection and TLS, schema browsing, result decoding,
 query execution (batches, sessions, cancellation, retries), row editing with
 BLOBs, schema management (create/alter table and column, indexes, foreign
 keys, views), materialized views (listing, columns, definition, refresh),
 routines (list, parameters, definition, call SQL, create template, drop), the
 schema snapshot and `explain_query` (text-tree parser) are implemented and
-tested, as are triggers (v24.3+: list, definition, create, drop). Not
-implemented: sequences and multi-region database metadata (the host has no call
-for them). The `.tabularium` manifest declares the
+tested, as are triggers (create and drop on v24.3+, list and definition on
+v24.3.3+). Not implemented: sequences and multi-region database metadata
+(the host has no call for them). The `.tabularium` manifest declares the
 driver's capabilities and advertises only what is implemented.
 Tracked in issue #16. What to build, and in which order, is specified in
 `docs/architecture/` (start at `docs/architecture/README.md`).

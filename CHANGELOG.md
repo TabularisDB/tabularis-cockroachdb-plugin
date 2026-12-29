@@ -13,6 +13,18 @@ as the GitHub release notes.
 
 ### Fixed
 
+- Reject a numeric string beyond the `FLOAT8` range (`1e400`) instead of binding
+  it as infinity. As a row key it could update or delete the row stored under
+  `Infinity` (#150).
+
+## [2.0.3] - 2026-12-28
+
+### Changed
+
+- Update Tokio to 1.55.0 (#199).
+
+### Fixed
+
 - Report the real `affected_rows` for `INSERT`/`UPDATE`/`DELETE`/`UPSERT`
   statements with `RETURNING` instead of always zero; a display limit caps
   the returned rows without shrinking the count (#142).
