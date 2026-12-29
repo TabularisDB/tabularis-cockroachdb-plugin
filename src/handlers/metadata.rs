@@ -645,24 +645,37 @@ pub async fn get_routine_definition(id: Value, params: &Value) -> Value {
 }
 
 /// Arguments of a `build_routine_call_sql` request: `{name, mode, value, is_raw}`.
-fn call_args_param(params: &Value) -> Vec<intro::CallArg> {
-    params
-        .get("args")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|x| intro::CallArg {
-                    mode: x
-                        .get("mode")
-                        .and_then(Value::as_str)
-                        .unwrap_or("IN")
-                        .to_string(),
-                    value: x.get("value").and_then(Value::as_str).map(str::to_string),
-                    is_raw: x.get("is_raw").and_then(Value::as_bool).unwrap_or(false),
-                })
-                .collect()
+fn call_args_param(params: &Value) -> Result<Vec<intro::CallArg>, PluginError> {
+    let Some(args) = params.get("args").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    args.iter()
+        .enumerate()
+        .map(|(i, x)| {
+            // A native number or boolean keeps its value; anything else
+            // non-string is rejected instead of silently becoming NULL.
+            let value = match x.get("value") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(v @ (Value::Number(_) | Value::Bool(_))) => Some(v.to_string()),
+                Some(_) => {
+                    return Err(PluginError::invalid_params(format!(
+                        "routine argument {} value must be a string, number, boolean or null",
+                        i + 1
+                    )))
+                }
+            };
+            Ok(intro::CallArg {
+                mode: x
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("IN")
+                    .to_string(),
+                value,
+                is_raw: x.get("is_raw").and_then(Value::as_bool).unwrap_or(false),
+            })
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn routine_kind_param(params: &Value) -> &'static str {
@@ -683,7 +696,7 @@ pub async fn build_routine_call_sql(id: Value, params: &Value) -> Value {
         id,
         async {
             let name = routine_name_param(params)?;
-            let args = call_args_param(params);
+            let args = call_args_param(params)?;
             let requested_kind = routine_kind_param(params);
             let Some(identity) = identity_args_param(params) else {
                 // Older hosts didn't send a signature. Keep their text-only behavior.
@@ -809,3 +822,7 @@ pub async fn get_schema_snapshot(id: Value, params: &Value) -> Value {
         .await,
     )
 }
+
+#[cfg(test)]
+#[path = "metadata_tests.rs"]
+mod tests;
