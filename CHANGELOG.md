@@ -16,6 +16,9 @@ as the GitHub release notes.
 - Reject a numeric string beyond the `FLOAT8` range (`1e400`) instead of binding
   it as infinity. As a row key it could update or delete the row stored under
   `Infinity` (#150).
+- Keep native JSON numbers and booleans in generated routine calls instead of
+  silently turning them into `NULL`; object and array argument values are now
+  rejected (#203).
 
 ## [2.0.3] - 2026-12-28
 
