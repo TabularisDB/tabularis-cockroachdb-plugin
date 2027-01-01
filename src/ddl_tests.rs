@@ -782,7 +782,6 @@ fn enum_column_metadata_becomes_a_quoted_qualified_type() {
         .unwrap();
     assert!(build_create_table("public", "t", &[c]).unwrap()[0].contains("\"m\" \"mood\""));
 }
-}
 
 #[test]
 fn separate_length_precision_and_scale_are_applied_once() {
