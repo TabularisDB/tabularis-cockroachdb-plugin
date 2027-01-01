@@ -11,7 +11,7 @@ Each pure function sits next to a sibling `_tests.rs` file and runs in
 | Version parsing | `CockroachDB CCL v24.3.4 (...)`, `CockroachDB OSS v23.1.0`, pre-release tags (`v25.2.0-beta.1`), a vanilla PostgreSQL `version()` returns `None` |
 | Identifier quoting | Embedded `"` is doubled; mixed case kept; every catalog statement has exactly two name parts, with no database part |
 | Catalog SQL | The requested schema is used, never replaced by `public`; the primary key join includes `tc.table_name = kcu.table_name`; the batch form adds `c.table_name` |
-| Index grouping | `implicit` rows dropped; `storing` columns kept apart from key columns; `seq_in_index` order; primary key detection |
+| Index grouping | `implicit` and `storing` rows dropped; `seq_in_index` order and renumbering; primary key detection |
 | FK pairing | A two-column FK pairs columns by position |
 | Binding cascade | Each step, and the order: enum before text, `DECIMAL` before numbers, `INT8` from string |
 | Result encoding | `INT8` at 2^53 − 1 is a number, 2^53 and `unique_rowid()`-sized values are strings; `DECIMAL` is a string; `JSONB` is a JSON value |

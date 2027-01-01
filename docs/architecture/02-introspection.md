@@ -164,27 +164,22 @@ batch form: a per-table N+1 loop is slow on a cluster with many tables.
 SHOW INDEXES FROM <schema>.<table>
 ```
 
-Columns: `table_name`, `index_name`, `non_unique`, `seq_in_index`,
-`column_name`, `definition`, `direction`, `storing`, `implicit`, `visible`.
+The RPC returns one entry per explicit key column, sorted by index name and
+key position. It omits `STORING` and implicit rows and renumbers the remaining
+positions. It returns neither index visibility nor covering columns.
+Expression keys put the expression in `column_name` and set `is_expression`.
+Index names are scoped to the table.
 
-- Group rows by `index_name`, keep `seq_in_index` order.
-- `implicit = true`: a column CockroachDB added to the key (the primary key
-  suffix of secondary indexes, the shard column, `crdb_region`). Skip it.
-- `storing = true`: a `STORING` (covering) column. Not part of the key.
-  Report it separately as an included column, not in the column list.
-- `definition` holds the expression for expression indexes.
-- `visible = false`: a `NOT VISIBLE` index. Report it.
-- Primary key: `index_name` is the primary key constraint name. Match on the
-  `<table>_pkey` suffix or `primary`. Better: compare with
-  `tc.constraint_name` from the primary key lookup.
-- Index kind (inverted, hash-sharded, partial, vector) and the partial `WHERE`
-  are not in `SHOW INDEXES`. Read them from `pg_indexes.indexdef` or from
-  `SHOW CREATE TABLE` when the UI needs them.
-- Index names are scoped to the table: two tables in one schema can both have
-  `idx_name`. Never look indexes up by name alone.
+```json
+[{"name":"orders_pkey","column_name":"id","is_unique":true,"is_primary":true,"seq_in_index":1,"is_expression":false}]
+```
 
-Batch form for `get_schema_snapshot`: `SHOW INDEXES FROM DATABASE <database>`
-(verify on the CI matrix), or `pg_indexes` filtered by schema.
+`get_schema_snapshot` returns an array of table entries with `name`, `columns`
+and `foreign_keys`, not indexes. For example, the shape with empty child lists is:
+
+```json
+[{"name":"orders","columns":[],"foreign_keys":[]}]
+```
 
 ## `get_foreign_keys`
 
@@ -252,9 +247,12 @@ them back. Return it unchanged.
 
 - `get_views`: `SHOW TABLES` filtered on `type = 'view'`.
 - `get_materialized_views`: `type = 'materialized view'`.
-- `get_view_definition` / `get_materialized_view_definition`:
-  `SHOW CREATE VIEW <schema>.<view>`, column `create_statement`. It works for
-  both kinds.
+- `get_view_definition` returns a string: normally the query body from
+  `information_schema.views` (for example, `SELECT id FROM public.orders`),
+  or the full `SHOW CREATE VIEW` statement if the body is absent or empty.
+- `get_materialized_view_definition` returns the full `SHOW CREATE VIEW`
+  statement, for example `CREATE MATERIALIZED VIEW public.order_ids AS SELECT
+  id FROM public.orders`.
 - `get_view_columns`: the `get_columns` query; views have no primary key.
 - `refresh_materialized_view`: `REFRESH MATERIALIZED VIEW <schema>.<view>`.
 
