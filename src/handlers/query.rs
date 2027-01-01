@@ -131,6 +131,13 @@ async fn project_float4(
     Ok((widened, Some(indices)))
 }
 
+fn cancelled() -> QueryError {
+    QueryError {
+        message: "Query cancelled (SQLSTATE 57014)".to_owned(),
+        sqlstate: Some("57014".to_owned()),
+    }
+}
+
 /// Run one statement once. A statement that describes no columns is a
 /// command (`affected_rows` from the command tag); otherwise its rows are
 /// decoded. Pagination appends `LIMIT n+1 OFFSET m` to statements whose
@@ -141,6 +148,7 @@ async fn exec_once(
     query: &str,
     limit: Option<u32>,
     page: u32,
+    cancellation: &cancel::CancelGuard,
 ) -> Result<Value, QueryError> {
     // Pagination rewrites the SQL, so it applies only to statements that read
     // and whose text can be rewritten safely (see `utils::pagination`). Anything
@@ -160,6 +168,9 @@ async fn exec_once(
     let manual_limit = if paginated { None } else { limit };
 
     let stmt = client.prepare(&sql).await?;
+    if cancellation.requested() {
+        return Err(cancelled());
+    }
     if stmt.columns().is_empty() {
         let affected = client.execute(&stmt, &[]).await?;
         return Ok(result_value(vec![], vec![], affected, false, Value::Null));
@@ -218,6 +229,7 @@ async fn exec_with_retry(
     limit: Option<u32>,
     page: u32,
     in_txn_before: bool,
+    cancellation: &cancel::CancelGuard,
 ) -> Result<Value, QueryError> {
     let max_attempts = settings::get().retry_max_attempts;
     // `BEGIN`, `COMMIT` and friends are transaction control, never retried.
@@ -225,7 +237,10 @@ async fn exec_with_retry(
         in_txn_before || sqlkind::transaction_effect(query) != TransactionEffect::None;
     let mut attempt = 0;
     loop {
-        match exec_once(client, query, limit, page).await {
+        if cancellation.requested() {
+            return Err(cancelled());
+        }
+        match exec_once(client, query, limit, page, cancellation).await {
             Err(e)
                 if attempt < max_attempts
                     && retry::is_retryable(e.sqlstate.as_deref(), in_user_txn, false) =>
@@ -301,14 +316,21 @@ async fn run_batch(
     // transaction, and what the rest of it sees.
     if let Some(s) = schema.filter(|s| !s.is_empty() && !reused) {
         let sql = format!("SET search_path TO {}", quote_identifier(s, '"'));
-        client.batch_execute(&sql).await?;
+        if let Err(e) = client.batch_execute(&sql).await {
+            guard.finish().await;
+            return Err(e.into());
+        }
         dirty = true;
     }
 
     let mut results = Vec::with_capacity(queries.len());
     for query in queries {
+        if guard.requested() {
+            results.push(json!({ "result": null, "error": "Query cancelled: statement not started", "execution_time_ms": 0.0 }));
+            continue;
+        }
         let start = Instant::now();
-        let outcome = exec_with_retry(&client, query, limit, page, in_transaction).await;
+        let outcome = exec_with_retry(&client, query, limit, page, in_transaction, &guard).await;
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
         in_transaction = sqlkind::transaction_effect(query)
@@ -325,8 +347,8 @@ async fn run_batch(
             }
         });
     }
-    // A cancel racing the end of the run must not target a finished statement.
-    drop(guard);
+    // Wait out any in-flight cancellation before cleanup or pool return.
+    guard.finish().await;
 
     in_transaction = transaction_open(&client, in_transaction).await;
     if in_transaction {

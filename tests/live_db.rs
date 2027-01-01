@@ -1196,6 +1196,51 @@ fn cancel_stops_a_running_query_and_gets_no_reply_of_its_own() {
 }
 
 #[test]
+fn cancelling_a_batch_skips_later_writes() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_cancel_batch", "id INT PRIMARY KEY");
+    let batch = p.send(
+        "execute_query_batch",
+        json!({"queries": [
+            "SELECT pg_sleep(60)",
+            "INSERT INTO live_cancel_batch VALUES (1)",
+        ]}),
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    writeln!(
+        p.stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": batch}})
+    )
+    .unwrap();
+    let r = p.recv(15).expect("batch must answer");
+    let results = r["result"].as_array().unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(results.len(), 2, "{r}");
+    assert!(
+        results[0]["error"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("cancel"),
+        "{r}"
+    );
+    assert!(
+        results[1]["error"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("cancel"),
+        "{r}"
+    );
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(
+        rows_of(&mut p, "SELECT count(*) FROM live_cancel_batch"),
+        [json!([0])]
+    );
+    p.query("DROP TABLE live_cancel_batch");
+}
+
+#[test]
 fn cancel_distinguishes_numeric_and_string_request_ids() {
     let Some(mut p) = Plugin::start() else { return };
     let numeric = p.send(

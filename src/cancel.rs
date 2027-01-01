@@ -45,7 +45,19 @@ enum RequestId {
     String(String),
 }
 
-static HANDLES: LazyLock<Mutex<HashMap<RequestId, CancelAction>>> = LazyLock::new(Default::default);
+#[derive(Default)]
+struct CancelState {
+    requested: AtomicBool,
+    done: AtomicBool,
+    action_finished: tokio::sync::Notify,
+}
+
+struct CancelHandle {
+    state: Arc<CancelState>,
+    action: CancelAction,
+}
+
+static HANDLES: LazyLock<Mutex<HashMap<RequestId, CancelHandle>>> = LazyLock::new(Default::default);
 
 /// Session id per physical connection. deadpool gives a connection no id, but
 /// its statement cache is one `Arc` for the connection's whole life, so its
@@ -118,39 +130,35 @@ fn key_for(id: &Value) -> Option<RequestId> {
     }
 }
 
-fn insert(key: RequestId, action: CancelAction) {
+fn insert(key: RequestId, state: Arc<CancelState>, action: CancelAction) {
     if let Ok(mut h) = HANDLES.lock() {
-        h.insert(key, action);
-    }
-}
-
-fn remove(key: &RequestId) {
-    if let Ok(mut h) = HANDLES.lock() {
-        h.remove(key);
+        h.insert(key, CancelHandle { state, action });
     }
 }
 
 /// Deregisters on drop. A guard without a key does nothing.
 pub struct CancelGuard {
     key: Option<RequestId>,
-    /// Set when the run ends, so a late fallback cannot reach the next
-    /// borrower of the connection.
-    done: Arc<AtomicBool>,
+    state: Arc<CancelState>,
 }
 
 impl CancelGuard {
     /// Register a cancel action for `client`'s backend under `request_id`.
     pub fn register(request_id: &Value, client: &Object, conn: Connection) -> Self {
         let key = key_for(request_id);
-        let done = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(CancelState::default());
         if let Some(k) = &key {
             let token = client.cancel_token();
             let session_id = session_of(client);
-            let finished = done.clone();
+            let finished = state.clone();
             insert(
                 k.clone(),
+                state.clone(),
                 Box::new(move || {
                     Box::pin(async move {
+                        if finished.done.load(Ordering::SeqCst) {
+                            return;
+                        }
                         let tls = match conn.connector() {
                             Ok(t) => t,
                             Err(e) => {
@@ -168,12 +176,12 @@ impl CancelGuard {
                         // a statement still running after a short grace
                         // period gets the SQL fallback.
                         for _ in 0..FALLBACK_GRACE_STEPS {
-                            if finished.load(Ordering::SeqCst) {
+                            if finished.done.load(Ordering::SeqCst) {
                                 return;
                             }
                             tokio::time::sleep(FALLBACK_GRACE_STEP).await;
                         }
-                        if finished.load(Ordering::SeqCst) {
+                        if finished.done.load(Ordering::SeqCst) {
                             return;
                         }
                         let Some(sid) = session_id else {
@@ -187,28 +195,47 @@ impl CancelGuard {
                 }),
             );
         }
-        Self { key, done }
+        Self { key, state }
+    }
+
+    pub fn requested(&self) -> bool {
+        self.state.requested.load(Ordering::SeqCst)
+    }
+
+    /// Stop accepting cancel requests, then wait for any cancellation already
+    /// in flight before the connection is used again (including cleanup SQL).
+    pub async fn finish(self) {
+        let state = self.state.clone();
+        drop(self);
+        if state.requested.load(Ordering::SeqCst) {
+            state.action_finished.notified().await;
+        }
     }
 
     /// A guard around an arbitrary action (used by tests).
     #[cfg(test)]
     fn with_action(request_id: &Value, action: CancelAction) -> Self {
         let key = key_for(request_id);
+        let state = Arc::new(CancelState::default());
         if let Some(k) = &key {
-            insert(k.clone(), action);
+            insert(k.clone(), state.clone(), action);
         }
-        Self {
-            key,
-            done: Arc::new(AtomicBool::new(false)),
-        }
+        Self { key, state }
     }
 }
 
 impl Drop for CancelGuard {
     fn drop(&mut self) {
-        self.done.store(true, Ordering::SeqCst);
+        self.state.done.store(true, Ordering::SeqCst);
         if let Some(k) = &self.key {
-            remove(k);
+            if let Ok(mut handles) = HANDLES.lock() {
+                if handles
+                    .get(k)
+                    .is_some_and(|h| Arc::ptr_eq(&h.state, &self.state))
+                {
+                    handles.remove(k);
+                }
+            }
         }
     }
 }
@@ -216,9 +243,22 @@ impl Drop for CancelGuard {
 /// Run and consume the action registered for `request_id`. An unknown id
 /// (already finished, never cancellable) is a no-op, never an error.
 pub async fn cancel(request_id: &Value) {
-    let action =
-        key_for(request_id).and_then(|k| HANDLES.lock().ok().and_then(|mut h| h.remove(&k)));
-    if let Some(action) = action {
+    let handle = key_for(request_id).and_then(|key| {
+        let mut handles = HANDLES.lock().ok()?;
+        let handle = handles.remove(&key)?;
+        // Claim the action and record cancellation under the same lock that
+        // finish uses to unregister, so it cannot miss an in-flight action.
+        handle.state.requested.store(true, Ordering::SeqCst);
+        Some(handle)
+    });
+    if let Some(CancelHandle { state, action }) = handle {
+        struct NotifyOnDrop(Arc<CancelState>);
+        impl Drop for NotifyOnDrop {
+            fn drop(&mut self) {
+                self.0.action_finished.notify_one();
+            }
+        }
+        let _notify = NotifyOnDrop(state);
         action().await;
     }
 }
