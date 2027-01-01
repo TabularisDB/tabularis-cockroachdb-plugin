@@ -47,7 +47,7 @@ whichever connection is free and without a session**. Three consequences:
 | `ADD COLUMN SERIAL`, `SERIAL4`, `SMALLSERIAL` | Work; the width is kept |
 | `CREATE OR REPLACE VIEW` appending a column | Works |
 | `CREATE OR REPLACE VIEW` changing or dropping a column | Refused with `42P16` on both |
-| `DROP VIEW` + `CREATE VIEW` in one transaction | Works; if the `CREATE` fails the old view survives |
+| Incompatible view replacement | The plugin drops and recreates the view in a transaction with `SET LOCAL autocommit_before_ddl = off` so a failed replacement rolls back the drop. |
 | `DROP INDEX schema.index` when two tables share the name | Ambiguous (`42P08`); `schema.table@index` is required |
 | `DROP INDEX` for the index behind a referenced `UNIQUE` constraint | Refused (`2BP01`); `CASCADE` also drops the foreign keys |
 
@@ -268,10 +268,12 @@ CREATE OR REPLACE VIEW <schema>.<view> AS <select>
 CREATE MATERIALIZED VIEW <schema>.<view> AS <select>
 ```
 
-- `alter_view`: emit `CREATE OR REPLACE VIEW`. CockroachDB has no
-  `ALTER VIEW ... AS`. `CREATE OR REPLACE` only works when the new column list
-  starts with the old one, with the same types. Otherwise emit `DROP VIEW`
-  followed by `CREATE VIEW`, and say so in the preview.
+- `alter_view` executes `CREATE OR REPLACE VIEW` first. CockroachDB has no
+  `ALTER VIEW ... AS`. When the server rejects a changed column layout with
+  `42P16`, the handler runs `SET LOCAL autocommit_before_ddl = off` in its
+  fallback transaction before dropping and recreating the view. The setting
+  matters: newer releases can commit before DDL even inside `BEGIN`. Do not
+  treat a bare drop/create sequence as equivalent or rollback-safe.
 - Materialized views cannot be replaced: drop and create.
 
 ## Routines (phase 7)
