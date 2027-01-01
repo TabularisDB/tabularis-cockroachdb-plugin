@@ -88,10 +88,10 @@ pools created afterwards.
 - CockroachDB Cloud routes by the TLS host name (SNI), so a connection to the
   cluster's `*.cockroachlabs.cloud` host needs nothing more. By IP address or
   through an SSH tunnel there is no host name, and Cloud Basic needs the
-  cluster routing option (verified, issue #39). Phase 1 supports
-  it through `options` in a pasted connection string. Phase 7 can add a
-  "Cluster" input through a UI extension (`connection-modal.extra_fields`
-  slot), sent as `params.extra.cluster`.
+  cluster routing option (verified, issue #39). The plugin already reads
+  `extra.cluster` in the nested connection parameters as a fallback when the
+  URI omits `options`. A dedicated "Cluster" input in the host form is future
+  UI work.
 
 ## Host features this driver does not offer
 
