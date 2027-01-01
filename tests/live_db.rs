@@ -849,6 +849,41 @@ fn errors_carry_sqlstate_and_message() {
 }
 
 #[test]
+fn narrow_auto_increment_columns_keep_their_width() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("DROP TABLE IF EXISTS live_narrow_serial");
+    let cols = json!([
+        {"name":"a","data_type":"INT4","is_pk":true,"is_auto_increment":true},
+        {"name":"b","data_type":"INT2","is_auto_increment":true},
+        {"name":"c","data_type":"INT8","is_auto_increment":true},
+    ]);
+    let r = p.call(
+        "get_create_table_sql",
+        json!({"table":"live_narrow_serial","columns":cols}),
+    );
+    for sql in r["result"].as_array().unwrap_or_else(|| panic!("{r}")) {
+        let e = p.query(sql.as_str().unwrap());
+        assert!(e.get("error").is_none(), "{e}");
+    }
+    let r = p.call("get_add_column_sql", json!({"table":"live_narrow_serial","column":{"name":"d","data_type":"INT4","is_auto_increment":true}}));
+    for sql in r["result"].as_array().unwrap_or_else(|| panic!("{r}")) {
+        let e = p.query(sql.as_str().unwrap());
+        assert!(e.get("error").is_none(), "{e}");
+    }
+    let rows = rows_of(&mut p, "SELECT column_name, crdb_sql_type FROM information_schema.columns WHERE table_name = 'live_narrow_serial' AND column_name IN ('a','b','c','d') ORDER BY 1");
+    assert_eq!(
+        rows,
+        [
+            json!(["a", "INT4"]),
+            json!(["b", "INT2"]),
+            json!(["c", "INT8"]),
+            json!(["d", "INT4"])
+        ]
+    );
+    p.query("DROP TABLE live_narrow_serial");
+}
+
+#[test]
 fn batch_runs_in_order_and_reports_each_statement() {
     let Some(mut p) = Plugin::start() else { return };
     let r = p.call(
