@@ -13,9 +13,11 @@
 - `EXPLAIN (DISTSQL)` returns a diagram URL, `EXPLAIN (OPT)` an optimizer
   tree, `EXPLAIN ANALYZE (DEBUG)` a statement bundle. None of them map to the
   plan view; leave them to the SQL editor.
-- `EXPLAIN ANALYZE` runs the statement. Always wrap it in
-  `BEGIN; EXPLAIN ANALYZE ...; ROLLBACK;` so the user's data is
-  not changed, unless the host already asked for that.
+- `EXPLAIN ANALYZE` executes the statement. With `analyze: true`, the plugin
+  starts a transaction and attempts `ROLLBACK` after the query attempt. There
+  is no RPC override. If rollback fails, the plugin closes the connection and
+  returns an error. The rollback attempt does not guarantee an unchanged
+  database or absence of side effects.
 
 ## Output format
 
@@ -76,7 +78,8 @@ option for later if the UI needs CockroachDB-specific rendering.
    - `execution time` → `execution_time_ms`
    - everything else (`distribution`, `vectorized`, `rows decoded from KV`,
      `maximum memory usage`, `network usage`, ...) → root node `extra`
-3. **Node lines** contain `•`. The operation is the text after the `•` and its following space
+3. **Node lines** start with `•` immediately after the tree prefix. A bullet
+   elsewhere does not start a node. The operation is the text after the marker
    (`scan`, `filter`, `hash join`, `lookup join`, `render`, `sort`,
    `group (hash)`, `limit`, `index join`, `insert fast path`, ...).
    The depth is the character offset of the `•`. A node is the child of the
@@ -97,7 +100,8 @@ Attribute mapping onto the node:
 | `spans: ...`, `constraint: ...` | `index_condition` |
 | `equality: (a) = (b)`, `left cols are key` | `hash_condition` / `extra` |
 | `type: inner` (joins) | `join_type` |
-| anything else | `extra[key] = value` |
+| other key/value attributes | `extra[key] = value` |
+| valueless flags | `extra[flag] = true` |
 
 Durations come as `412µs`, `412us`, `2ms`, `1.5s`, `1m2s`. Convert all of
 them to milliseconds as `f64`.
