@@ -216,14 +216,15 @@ name. That matters for TLS:
 | `require`, `prefer` | Work, without verifying the certificate. |
 | `disable` | Plain TCP; the SSH tunnel is the only encryption. |
 
-Each tunnel session uses a new local port and the connection pool is keyed by
-host and port, so a pool from an earlier tunnel is never reused.
+A change to the tunnel's local host or port selects a different pool entry.
+The cache does not track tunnel identity: a new tunnel with identical effective
+connection settings can reuse an existing entry.
 
 ### Plugin settings
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `poolMaxSize` | `10` | Maximum pooled connections per connection profile. |
+| `poolMaxSize` | `10` | Maximum connections in each of the separate query and metadata pools. |
 | `retryMaxAttempts` | `3` | Automatic retries, on `40001`, of statements run outside a transaction and of row edits. `0` disables retries. |
 | `applicationName` | `tabularis` | `application_name` reported to the cluster. |
 
@@ -273,7 +274,8 @@ Tabularis (host) ──stdin──▶ cockroachdb-plugin ──pgwire/TLS──�
 ```
 
 Tabularis starts the executable and exchanges one JSON-RPC message per line.
-The plugin keeps a connection pool per profile and translates each RPC
+The plugin keeps separate query and metadata pools for the effective connection
+settings and translates each RPC
 (`get_tables`, `execute_query`, `explain_query`, ...) into CockroachDB SQL.
 
 ## Building from Source
