@@ -185,21 +185,21 @@
       "label": "Pool Max Size",
       "type": "number",
       "default": 10,
-      "description": "Maximum number of CockroachDB connections kept in the pool."
+      "description": "Maximum number of connections in a pool. Positive integer, capped at 1000."
     },
     {
       "key": "retryMaxAttempts",
       "label": "Transaction Retry Attempts",
       "type": "number",
       "default": 3,
-      "description": "How many times a statement run outside an explicit transaction is retried after a serialization failure (SQLSTATE 40001). 0 disables retries."
+      "description": "Retries after SQLSTATE 40001 for an implicit statement or an entire driver-owned CRUD transaction. User transactions are not retried. Nonnegative integer, capped at 100; 0 disables retries."
     },
     {
       "key": "applicationName",
       "label": "Application Name",
       "type": "string",
       "default": "tabularis",
-      "description": "Value sent as application_name, shown in the DB Console and crdb_internal session views."
+      "description": "Value sent as application_name and shown in session views. Whitespace is trimmed; blank keeps the default."
     }
   ],
   "data_types": [

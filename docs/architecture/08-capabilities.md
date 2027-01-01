@@ -70,12 +70,12 @@ does not implement `get_connection_metadata` (it returns `-32601`). The host's
 
 | Key | Type | Default | Used by |
 | --- | --- | --- | --- |
-| `poolMaxSize` | number | `10` | Pool size per profile and database |
-| `retryMaxAttempts` | number | `3` | Retries of implicit transactions on `40001`; `0` disables |
-| `applicationName` | string | `tabularis` | `application_name` startup parameter |
+| `poolMaxSize` | positive integer | `10` | Pool size, capped at `1000`. |
+| `retryMaxAttempts` | nonnegative integer | `3` | Capped at `100`; `0` disables retries. On `40001`, retries implicit statements or the entire driver-owned CRUD transaction, not user transactions. |
+| `applicationName` | string | `tabularis` | `application_name` startup parameter; trimmed, with blank keeping the default. |
 
-Settings arrive in the `initialize` call. Read them once and apply them to
-pools created afterwards.
+Settings arrive in `initialize` and apply to pools created afterwards.
+Missing or invalid values keep their defaults.
 
 ## Connection form
 
