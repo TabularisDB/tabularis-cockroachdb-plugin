@@ -21,7 +21,7 @@ with the TLS paths, `connection_uri` and `extra`.
 
 ## Connection strings
 
-Accept three schemes and treat them the same way:
+The URI parser accepts four schemes and treats them the same way:
 
 ```text
 postgresql://root@localhost:26257/defaultdb?sslmode=verify-full
@@ -65,7 +65,7 @@ Pure function, unit-tested: `parse_connection_uri(&str) -> Result<UriParts>`.
 
 - `ssl_cert` + `ssl_key` enable client-certificate authentication, which
   CockroachDB uses for `root` on self-hosted secure clusters. Load PEM; accept
-  PKCS#8 and PKCS#1 keys.
+  PKCS#8, PKCS#1 (RSA), and SEC1 (EC) keys.
 - With no `ssl_ca`, verify against the platform store
   (`rustls-platform-verifier`). CockroachDB Cloud certificates chain to a
   public CA.
@@ -96,10 +96,9 @@ Run once per new physical connection, in this order:
 1. Startup parameters: `application_name` (setting `applicationName`, default
    `tabularis`), `client_encoding=UTF8`, and `options` when present.
 2. `SELECT version()`. Parse the release (see below) and cache it on the pool.
-3. `SELECT current_schema()`. If it returns NULL (the first `search_path`
-   entry does not exist), fall back to `SELECT (current_schemas(false))[1]`,
-   then to `public`.
-4. If the host sent a schema for this call, `SET search_path TO <schema>`.
+3. If the host sent a schema for this call, `SET search_path TO <schema>`.
+4. `SELECT current_schema()` on the resulting search path. If it returns
+   NULL, fall back to `SELECT (current_schemas(false))[1]`, then to `public`.
 
 Use a different `application_name` suffix for the metadata pool and the
 query pool (`tabularis` vs `tabularis metadata`). Sessions then show up
