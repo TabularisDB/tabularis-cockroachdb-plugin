@@ -921,7 +921,7 @@ fn metadata_recreation_keeps_length_precision_and_scale() {
         [
             json!(["a", "VARCHAR(3)"]),
             json!(["b", "DECIMAL(5,2)"]),
-            json!(["c", "VARCHAR(4)[]"])
+            json!(["c", "STRING(4)[]"])
         ]
     );
     p.query("DROP TABLE live_mod_copy");
