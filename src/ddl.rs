@@ -7,11 +7,10 @@
 //!
 //! - Names are always quoted (`"` doubled), and comment text is a quoted
 //!   literal (`'` doubled; `standard_conforming_strings` is always on).
-//! - The only free-form SQL the host sends is a column's type, a column's
-//!   default expression and a view's `SELECT`. Each is checked with the SQL
-//!   scanner before it is spliced in, so none of them can end the statement
-//!   (`;`), start a comment that swallows what follows (`--`, `/*`), or leave a
-//!   quote or parenthesis open.
+//! - Column types and default expressions are validated before insertion.
+//!   View definitions use a separate scanner check: comments are allowed;
+//!   trailing semicolons are trimmed, but interior semicolons and unfinished
+//!   quoted tokens or comments are rejected.
 //!
 //! What CockroachDB does differently from PostgreSQL, verified on v24.3 and
 //! v26.3 (see `docs/architecture/04-ddl.md`):

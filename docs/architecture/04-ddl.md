@@ -1,8 +1,9 @@
 # 04 · DDL
 
-The DDL generators return SQL text. The host shows it to the user and runs
-it through `execute_query`. All of them are pure functions of their input;
-unit-test them without a server.
+The SQL builders are pure and can be unit-tested without a server. Generator
+RPCs return previews for the host to show and run through `execute_query`.
+A handler can still use a metadata connection to resolve an omitted schema
+or read the existing primary key before generating an add-column preview.
 
 ## What the host sends, and what runs where
 
@@ -30,11 +31,13 @@ whichever connection is free and without a session**. Three consequences:
   next statement (and the plugin resets session state after every run).
 - Every statement must be valid on its own, so a rename comes before the
   changes that use the new name.
-- Free-form text from the dialogs (a type, a default expression, a view's
-  `SELECT`) is checked before it is spliced into SQL: no `;`, no comment that
-  could swallow what follows, no quote or parenthesis left open. Names are always
-  quoted, comment text is a quoted literal, and foreign key actions must be one
-  of the five SQL actions.
+- Free-form column types and defaults are validated before insertion into
+  generated SQL; structural semicolons, comments and unclosed quotes or
+  parentheses are not allowed. View definitions use a separate check: they
+  allow comments and trim trailing semicolons, but reject an additional
+  statement or an unterminated string, identifier or comment.
+- Names are quoted, comment text is a quoted literal, and foreign key actions
+  must be one of the five SQL actions.
 
 ## Verified on v24.3 and v26.3
 
@@ -183,8 +186,9 @@ CREATE INVERTED INDEX <index> ON <schema>.<table> (<jsonb_or_array_col>)
 CREATE VECTOR INDEX <index> ON <schema>.<table> (<vector_col>)   -- v25.2+
 ```
 
-- `STORING` is CockroachDB's `INCLUDE`. Accept `INCLUDE` from the UI and emit
-  `STORING`.
+- `STORING` is CockroachDB's equivalent of `INCLUDE` in editor-written SQL.
+  The generator quotes the supplied key column names; it does not generate
+  a `STORING` clause.
 - `USING GIN` is accepted as a synonym for an inverted index.
 - `CONCURRENTLY` is accepted and ignored: every index build is online.
 - Expression indexes are supported (`(lower(email))`).
