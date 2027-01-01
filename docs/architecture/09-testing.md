@@ -118,8 +118,10 @@ The [plugin checks](../../README.md#known-limitations) passed on CockroachDB Clo
 (v26.2) with password authentication and `verify-full` using the platform
 certificate store. To repeat them, run `cargo build`, set `CRDB_CLOUD_URL`
 to a Cloud connection string and run `python3 scripts/cloud-check/run.py`
-against a disposable database. The script drops and recreates the table
-`cloud_chk_t` and function `cloud_chk_f`, then drops them during cleanup.
+against a disposable database. The script creates uniquely named table and
+function fixtures in `public`. Cleanup attempts to drop only fixtures whose
+`CREATE` the server acknowledged; a naming collision aborts setup rather than
+replacing an existing object.
 Optional overrides are `PLUGIN_BIN` (default `target/debug/cockroachdb-plugin`)
 and `CANCEL_TRIALS` (default `5`). It checks metadata, pagination,
 `EXPLAIN ANALYZE`, row edits,

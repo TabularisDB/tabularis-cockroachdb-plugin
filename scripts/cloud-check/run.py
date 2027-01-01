@@ -9,12 +9,15 @@ Needs an account, so CI does not run it. Usage:
 
 Add `&options=--cluster%3D<routing-id>` to the URL if your cluster needs it.
 Overrides: PLUGIN_BIN (target/debug/cockroachdb-plugin), CANCEL_TRIALS (5).
-The script creates and drops a table and a function named `cloud_chk_*` in
-the URL's database. It prints the exact server text for every failure so it
-can be pasted into the issue. The password is never printed.
+Use a disposable database. The script creates uniquely named table and
+function fixtures in `public` and attempts to drop only those it created.
+It prints the exact server text for failures so it can be pasted into the
+issue. The password is never printed.
 """
 import json, os, re, socket, subprocess, sys, time
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+from fixtures import smoke_fixtures
 
 BIN = os.environ.get("PLUGIN_BIN", "target/debug/cockroachdb-plugin")
 URL = os.environ.get("CRDB_CLOUD_URL")
@@ -91,42 +94,40 @@ mode = dict(parse_qsl(urlsplit(URL).query)).get("sslmode", "")
 print(f"       sslmode={mode or '(default)'}, sslrootcert={'given' if has_ca else 'none (platform verifier)'}")
 
 print("== 2. schema browsing and queries")
-rpc("execute_query", {"query": "DROP TABLE IF EXISTS cloud_chk_t"})
-r = rpc("execute_query", {"query": "CREATE TABLE cloud_chk_t (id INT PRIMARY KEY, v STRING)"})
-check("create table", "error" not in r, err(r))
-r = rpc("execute_query", {"query": "INSERT INTO cloud_chk_t SELECT g, 'row ' || g::STRING FROM generate_series(1, 120) g"})
-check("insert 120 rows", r.get("result", {}).get("affected_rows") == 120, json.dumps(r)[:150])
-r = rpc("get_schemas")
-check("get_schemas", "public" in json.dumps(r.get("result")), err(r))
-r = rpc("get_tables", {"schema": "public"})
-check("get_tables", any(t["name"] == "cloud_chk_t" for t in r.get("result", [])), err(r))
-r = rpc("get_columns", {"schema": "public", "table": "cloud_chk_t"})
-check("get_columns", len(r.get("result", [])) == 2, err(r))
-r = rpc("get_schema_snapshot", {"schema": "public"})
-check("get_schema_snapshot", any(t["name"] == "cloud_chk_t" for t in r.get("result", [])), err(r))
+with smoke_fixtures(lambda sql: rpc("execute_query", {"query": sql}), check) as names:
+    if names is None:
+        sys.exit("could not create smoke fixtures")
+    table, function = names
+    r = rpc("execute_query", {"query": f"INSERT INTO public.{table} SELECT g, 'row ' || g::STRING FROM generate_series(1, 120) g"})
+    check("insert 120 rows", r.get("result", {}).get("affected_rows") == 120, json.dumps(r)[:150])
+    r = rpc("get_schemas")
+    check("get_schemas", "public" in json.dumps(r.get("result")), err(r))
+    r = rpc("get_tables", {"schema": "public"})
+    check("get_tables", any(t["name"] == table for t in r.get("result", [])), err(r))
+    r = rpc("get_columns", {"schema": "public", "table": table})
+    check("get_columns", len(r.get("result", [])) == 2, err(r))
+    r = rpc("get_schema_snapshot", {"schema": "public"})
+    check("get_schema_snapshot", any(t["name"] == table for t in r.get("result", [])), err(r))
 
-q = "SELECT * FROM cloud_chk_t ORDER BY id"
-r1 = rpc("execute_query", {"query": q, "limit": 50, "page": 1})
-r3 = rpc("execute_query", {"query": q, "limit": 50, "page": 3})
-ok = ("result" in r1 and len(r1["result"]["rows"]) == 50 and r1["result"]["rows"][0][0] == 1
-      and "result" in r3 and len(r3["result"]["rows"]) == 20 and r3["result"]["rows"][0][0] == 101)
-check("pagination (page 1 and 3 of 50)", ok, err(r1) or err(r3))
+    q = f"SELECT * FROM public.{table} ORDER BY id"
+    r1 = rpc("execute_query", {"query": q, "limit": 50, "page": 1})
+    r3 = rpc("execute_query", {"query": q, "limit": 50, "page": 3})
+    ok = ("result" in r1 and len(r1["result"]["rows"]) == 50 and r1["result"]["rows"][0][0] == 1
+          and "result" in r3 and len(r3["result"]["rows"]) == 20 and r3["result"]["rows"][0][0] == 101)
+    check("pagination (page 1 and 3 of 50)", ok, err(r1) or err(r3))
 
-r = rpc("explain_query", {"query": q, "analyze": True, "schema": "public"})
-check("EXPLAIN ANALYZE", r.get("result", {}).get("has_analyze_data"), err(r) or json.dumps(r)[:150])
+    r = rpc("explain_query", {"query": q, "analyze": True, "schema": "public"})
+    check("EXPLAIN ANALYZE", r.get("result", {}).get("has_analyze_data"), err(r) or json.dumps(r)[:150])
 
-r = rpc("update_record", {"table": "cloud_chk_t", "schema": "public", "pk_map": {"id": 1},
-                          "col_name": "v", "new_val": "edited"})
-r2 = rpc("execute_query", {"query": "SELECT v FROM cloud_chk_t WHERE id = 1"})
-check("update_record (row edit)", r.get("result") == 1 and r2["result"]["rows"][0][0] == "edited", err(r))
+    r = rpc("update_record", {"table": table, "schema": "public", "pk_map": {"id": 1},
+                              "col_name": "v", "new_val": "edited"})
+    r2 = rpc("execute_query", {"query": f"SELECT v FROM public.{table} WHERE id = 1"})
+    check("update_record (row edit)", r.get("result") == 1 and r2["result"]["rows"][0][0] == "edited", err(r))
 
-rpc("execute_query", {"query": "DROP FUNCTION IF EXISTS cloud_chk_f"})
-r = rpc("execute_query", {"query": "CREATE FUNCTION cloud_chk_f(x INT) RETURNS INT LANGUAGE SQL AS 'SELECT x * 2'"})
-check("create function", "error" not in r, err(r))
-r = rpc("get_routines", {"schema": "public"})
-check("get_routines", "cloud_chk_f" in json.dumps(r.get("result")), err(r))
-r = rpc("execute_query", {"query": "SELECT cloud_chk_f(21)"})
-check("routine call", "result" in r and r["result"]["rows"][0][0] == 42, err(r))
+    r = rpc("get_routines", {"schema": "public"})
+    check("get_routines", function in json.dumps(r.get("result")), err(r))
+    r = rpc("execute_query", {"query": f"SELECT public.{function}(21)"})
+    check("routine call", "result" in r and r["result"]["rows"][0][0] == 42, err(r))
 
 print(f"== 3. cancel ({CANCEL_TRIALS} trials; the load balancer may pick another node each time)")
 times = []
@@ -187,10 +188,6 @@ if ip:
     else:
         print("       by IP without options:", redact(msg))
         check("routing error carries the --cluster hint", "--cluster" in msg, msg)
-
-print("== cleanup")
-rpc("execute_query", {"query": "DROP FUNCTION IF EXISTS cloud_chk_f"})
-rpc("execute_query", {"query": "DROP TABLE IF EXISTS cloud_chk_t"})
 
 print(f"\n{len(FAILS)} failure(s)" + (": " + ", ".join(FAILS) if FAILS else ""))
 sys.exit(1 if FAILS else 0)
