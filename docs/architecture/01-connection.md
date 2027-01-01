@@ -144,17 +144,18 @@ SELECT version()
 - Cross-check, optional: `SELECT value FROM crdb_internal.node_build_info
   WHERE field = 'Version'`.
 
-Features gated on the version, each checked through `CrdbVersion`:
+Server feature minimums. Implemented RPCs with version gates use
+`CrdbVersion`; other entries describe server SQL or catalog availability.
 
 | Feature | Minimum | Notes |
 | --- | --- | --- |
 | User-defined functions | v22.2 | `routines` capability |
-| `aclexplode`, schema privileges | v22.2 | Before that, return no grants |
+| `aclexplode`, schema privileges | v22.2 | Catalog reference; no schema-grants RPC |
 | Stored procedures (`CALL`) | v23.2 | |
 | `READ COMMITTED` isolation | v23.2 | Also needs a cluster setting; see [05](./05-query-execution.md) |
 | Trigger creation and drop | v24.3 | `triggers` capability; `create_trigger` returns a version error on older servers |
 | Trigger listing and definitions | v24.3.3 | Listing is empty before v24.3. On v24.3.0–v24.3.2, both browsing methods return an unsupported-version error. |
-| `VECTOR` type | v24.2 | |
+| `VECTOR` type | v24.2 | Statically advertised in the manifest; not negotiated per connection |
 | Vector indexes | v25.2 | Verify on the CI matrix |
 
 Pure function, unit-tested: `parse_crdb_version(&str) -> Option<CrdbVersion>`,

@@ -29,9 +29,9 @@ canonical names only. The host's generic types are mapped by `type_mappings`.
 | `<type>[]` | `ARRAY` | One dimension only; no arrays of arrays, no `JSONB[]` before v23.1 |
 | `SERIAL`, `BIGSERIAL`, `SMALLSERIAL` | | Not stored. Become `INT8 DEFAULT unique_rowid()` with the default `serial_normalization = rowid` |
 
-Gate the version-dependent ones in the editor through connection metadata
-(`connection_metadata`, see [08](./08-capabilities.md)), or reject them with
-the server's error.
+Type choices are declared statically in the manifest, including `VECTOR`.
+The plugin does not negotiate a per-connection type list; unsupported SQL
+may return a server error. See [08](./08-capabilities.md).
 
 ## Decoding results
 
