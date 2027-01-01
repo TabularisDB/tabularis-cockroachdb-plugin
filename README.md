@@ -180,7 +180,7 @@ These gaps are known and tracked in
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| Host | `localhost` | Any node or a load balancer in front of the cluster. |
+| Host | `localhost` (form only) | Any node or load balancer. Direct RPC clients must supply a host field or a URI containing a host. |
 | Port | `26257` | CockroachDB's SQL port, not PostgreSQL's `5432`. |
 | Username | `root` | |
 | Password | | Leave empty for certificate authentication or `--insecure` dev clusters. |

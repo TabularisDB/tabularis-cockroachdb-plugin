@@ -2,8 +2,18 @@
 
 ## Parameters from the host
 
-Every RPC carries a `ConnectionParams` object in `params.params`. The fields
-the driver uses:
+RPCs that connect to the database read a `ConnectionParams` object in
+`params.params`. Lifecycle or control RPCs such as `initialize`, `shutdown`,
+`cancel`, and `release_session` do not need it. The form's `localhost` default
+is not an RPC default: the host must come from `params.params.host` or the
+URI, or the driver returns `-32602` (`host is required`). For example, against
+an insecure local node:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"test_connection","params":{"params":{"driver":"cockroachdb","host":"127.0.0.1","port":26257,"username":"root","database":"defaultdb","ssl_mode":"disable"}}}
+```
+
+The fields the driver uses:
 
 | Field | Use |
 | --- | --- |
