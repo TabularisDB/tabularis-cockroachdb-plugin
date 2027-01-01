@@ -2494,6 +2494,36 @@ fn jsonb_native_strings_round_trip_and_raw_text_is_explicit() {
 }
 
 #[test]
+fn ddl_accepts_parentheses_inside_quoted_type_names() {
+    let Some(mut p) = Plugin::start() else { return };
+    for sql in [
+        r#"DROP TABLE IF EXISTS public.live_parenthesized_type"#,
+        r#"DROP TYPE IF EXISTS public."mood(""#,
+        r#"CREATE TYPE public."mood(" AS ENUM ('ok')"#,
+    ] {
+        let r = p.query(sql);
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let r = p.call(
+        "get_create_table_sql",
+        json!({
+            "schema": "public", "table": "live_parenthesized_type",
+            "columns": [{"name": "m", "data_type": "public.\"mood(\""}]
+        }),
+    );
+    let sql = r["result"][0].as_str().unwrap_or_else(|| panic!("{r}"));
+    let created = p.query(sql);
+    assert!(created.get("error").is_none(), "{created}");
+    for sql in [
+        r#"DROP TABLE public.live_parenthesized_type"#,
+        r#"DROP TYPE public."mood(""#,
+    ] {
+        let r = p.query(sql);
+        assert!(r.get("error").is_none(), "{r}");
+    }
+}
+
+#[test]
 fn quoted_enum_arrays_can_be_inserted_and_updated() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("CREATE SCHEMA IF NOT EXISTS live_enum_array");
