@@ -1,5 +1,5 @@
 //! A small SQL scanner that knows where text is *not* code: string literals
-//! (including `E'..'` escapes and dollar quotes), quoted identifiers and
+//! (including `E'..'` and `b'..'` escapes and dollar quotes), quoted identifiers and
 //! comments (`--` line and nested `/* */` block). It records byte positions so
 //! callers can cut and rewrite a statement without ever treating the inside of
 //! a literal or a comment as syntax.
@@ -92,10 +92,10 @@ pub fn scan(sql: &str) -> Scan {
                 Kind::Comment
             }
             '\'' => {
-                // `E'...'` strings also escape with a backslash.
-                let escaped = i > 0
-                    && matches!(chars[i - 1].1, 'e' | 'E')
-                    && (i < 2 || !is_word_char(chars[i - 2].1));
+                // CockroachDB escape strings and byte literals both use backslashes.
+                let escaped = tokens.last().is_some_and(|prev| {
+                    prev.end == start && matches!(&prev.kind, Kind::Word(w) if w == "E" || w == "B")
+                });
                 let mut closed = false;
                 i += 1;
                 while i < chars.len() {
@@ -117,16 +117,12 @@ pub fn scan(sql: &str) -> Scan {
                 if !closed {
                     complete = false;
                 }
-                // The `E` prefix belongs to the literal.
-                let mut literal_start = start;
-                if escaped {
-                    if let Some(prev) = tokens.last() {
-                        if matches!(&prev.kind, Kind::Word(w) if w == "E") && prev.end == start {
-                            literal_start = prev.start;
-                            tokens.pop();
-                        }
-                    }
-                }
+                // The prefix belongs to the literal.
+                let literal_start = if escaped {
+                    tokens.pop().unwrap().start
+                } else {
+                    start
+                };
                 tokens.push(Token {
                     kind: Kind::Str,
                     start: literal_start,
