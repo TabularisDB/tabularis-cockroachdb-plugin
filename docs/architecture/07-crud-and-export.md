@@ -12,7 +12,7 @@
   (`SELECT rowid, * FROM ...`), and CRUD uses it as the key. If that is not
   possible in the grid, report the table as read-only instead of matching on
   every column.
-- `INT8` keys travel as strings when they exceed 2^53 (see
+- `INT8` keys travel as strings outside ±(2^53 − 1), including both ±2^53 (see
   [03](./03-types.md)). Bind them back from the string, never through a
   float.
 
@@ -145,7 +145,7 @@ The host generates SQL (filters, Copy as INSERT, dumps) from the manifest's
 - Booleans: `TRUE` / `FALSE`.
 - Bytes: `decode('<hex>', 'hex')` is the most portable form for dumps.
   `'\x<hex>'::BYTES` also works.
-- `INT8` above 2^53: write the digits, never a float.
+- `INT8` outside ±(2^53 − 1): write the exact decimal digits, never a float.
 - `DECIMAL`: write the exact digits.
 - Arrays: `ARRAY[...]` or `'{...}'::<type>[]`.
 - Dollar quoting (`$$ ... $$`) is supported, so the postgres preset's lexer
