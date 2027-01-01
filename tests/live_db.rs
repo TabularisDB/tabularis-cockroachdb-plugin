@@ -854,6 +854,28 @@ fn batch_runs_in_order_and_reports_each_statement() {
 }
 
 #[test]
+fn malformed_batch_executes_no_statements() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_bad_batch", "id INT PRIMARY KEY");
+    for invalid in [Value::Null, json!(false), json!(42), json!({}), json!([])] {
+        let r = p.call("execute_query_batch", json!({
+            "queries": ["INSERT INTO live_bad_batch VALUES (1)", invalid, "INSERT INTO live_bad_batch VALUES (2)"]
+        }));
+        assert_eq!(r["error"]["code"], -32602, "{r}");
+        assert!(r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("queries[1]"));
+        assert!(r.get("result").is_none());
+    }
+    assert_eq!(
+        rows_of(&mut p, "SELECT count(*) FROM live_bad_batch"),
+        [json!([0])]
+    );
+    p.query("DROP TABLE live_bad_batch");
+}
+
+#[test]
 fn explicit_transaction_in_one_batch_commits_together() {
     let Some(mut p) = Plugin::start() else { return };
     p.query("DROP TABLE IF EXISTS live_q2");

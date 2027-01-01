@@ -403,15 +403,16 @@ pub async fn execute_query(id: Value, params: &Value) -> Value {
 
 pub async fn execute_query_batch(id: Value, params: &Value) -> Value {
     let conn = ConnectionParams::from_value(inner_params(params));
-    let queries: Vec<String> = params
-        .get("queries")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(entries) = params.get("queries").and_then(Value::as_array) else {
+        return error_response(id, -32602, "queries must be an array of SQL strings");
+    };
+    let mut queries = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(query) = entry.as_str() else {
+            return error_response(id, -32602, &format!("queries[{i}] must be a SQL string"));
+        };
+        queries.push(query.to_owned());
+    }
     let schema = params.get("schema").and_then(Value::as_str);
     let session_id = params.get("session_id").and_then(Value::as_str);
     let (limit, page) = match pagination_params(params) {
