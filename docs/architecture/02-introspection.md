@@ -80,6 +80,7 @@ SELECT c.relname, d.description
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.objsubid = 0
+  AND d.classoid = 'pg_catalog.pg_class'::regclass
 WHERE n.nspname = $1
 ```
 
@@ -114,6 +115,7 @@ FROM information_schema.columns c
 LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
 LEFT JOIN pg_catalog.pg_class cls ON cls.relname = c.table_name AND cls.relnamespace = n.oid
 LEFT JOIN pg_catalog.pg_description d ON d.objoid = cls.oid AND d.objsubid = c.ordinal_position
+  AND d.classoid = 'pg_catalog.pg_class'::regclass
 LEFT JOIN (
     SELECT kcu.column_name
     FROM information_schema.table_constraints tc
@@ -131,6 +133,9 @@ ORDER BY c.ordinal_position
 
 Points that matter:
 
+- **Discriminate comment catalogs.** Both comment queries constrain
+  `pg_description.classoid` to `pg_class` so an OID from another catalog
+  cannot match the table or column.
 - **Join constraints on table name too.** Every table's primary key
   constraint is called `<table>_pkey` (or `primary` on clusters created
   before v22), and constraint names are only unique per table. Joining
