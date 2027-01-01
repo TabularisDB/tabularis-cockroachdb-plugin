@@ -741,6 +741,20 @@ fn pagination_handles_escaped_byte_literals() {
 }
 
 #[test]
+fn pagination_ignores_leading_empty_statements() {
+    let Some(mut p) = Plugin::start() else { return };
+    for prefix in ["", ";", " ; ; ", "-- before\n; /* between */ ; "] {
+        let query = format!("{prefix}SELECT i FROM generate_series(1, 4) AS g(i) ORDER BY i");
+        let r = p.call(
+            "execute_query",
+            json!({"query": query, "limit": 2, "page": 2}),
+        );
+        assert_eq!(r["result"]["rows"], json!([[3], [4]]), "{r}");
+        assert_eq!(r["result"]["pagination"]["page"], 2, "{r}");
+    }
+}
+
+#[test]
 fn pagination_fetches_one_extra_row_to_report_has_more() {
     let Some(mut p) = Plugin::start() else { return };
     let page = |p: &mut Plugin, n: u64| {

@@ -47,16 +47,24 @@ fn page_offset(page: u32, page_size: u32) -> Result<i64, &'static str> {
 /// The code tokens of a statement (comments dropped) and how many of them
 /// remain once trailing semicolons are removed. `None` if the text is not
 /// completely tokenized, or holds more than one statement.
-fn code_tokens(query: &str) -> Option<(Vec<Token>, usize)> {
+fn code_tokens(query: &str) -> Option<(Vec<Token>, usize, usize)> {
     let scanned = scan(query);
     if !scanned.complete {
         return None;
     }
-    let code: Vec<Token> = scanned
+    let mut code: Vec<Token> = scanned
         .tokens
         .into_iter()
         .filter(|t| t.kind != Kind::Comment)
         .collect();
+    let leading = code.iter().take_while(|t| t.kind == Kind::Semi).count();
+    let start = if leading > 0 {
+        let start = code[leading - 1].end;
+        code.drain(..leading);
+        start
+    } else {
+        0
+    };
     let mut end = code.len();
     while end > 0 && code[end - 1].kind == Kind::Semi {
         end -= 1;
@@ -64,7 +72,7 @@ fn code_tokens(query: &str) -> Option<(Vec<Token>, usize)> {
     if code[..end].iter().any(|t| t.kind == Kind::Semi) {
         return None;
     }
-    Some((code, end))
+    Some((code, start, end))
 }
 
 fn digits(kind: &Kind) -> Option<&str> {
@@ -117,7 +125,7 @@ fn starts_with_parenthesized_select(tokens: &[Token]) -> bool {
 /// Form 1: the statement with its own trailing `LIMIT n` / `OFFSET n`
 /// replaced by this page's clause.
 pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql {
-    let Some((code, mut cut)) = code_tokens(query) else {
+    let Some((code, start, mut cut)) = code_tokens(query) else {
         return Ok(None);
     };
     // The main SELECT may also be grouped after a WITH clause. Its bounds
@@ -156,7 +164,7 @@ pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql 
     if cut == 0 || has_top_level_limit_keyword(&code[..cut]) {
         return Ok(None);
     }
-    let base = &query[..code[cut - 1].end];
+    let base = query[start..code[cut - 1].end].trim_start();
 
     let skipped = page_offset(page, page_size)?;
     let offset = skipped
@@ -171,7 +179,7 @@ pub fn build_paginated_query(query: &str, page_size: u32, page: u32) -> PageSql 
 
 /// Strip trailing comments and semicolons before embedding a single statement.
 pub(crate) fn subquery_body(query: &str) -> Option<&str> {
-    let (code, end) = code_tokens(query)?;
+    let (code, start, end) = code_tokens(query)?;
     // CockroachDB only accepts data-modifying CTEs at the top level.
     if end == 0 || crate::sqlkind::with_ctes_require_top_level(query) {
         return None;
@@ -185,7 +193,7 @@ pub(crate) fn subquery_body(query: &str) -> Option<&str> {
     }) {
         return None;
     }
-    Some(&query[..code[end - 1].end])
+    Some(query[start..code[end - 1].end].trim_start())
 }
 
 /// Form 2: the whole statement as a subquery. The statement goes on its own

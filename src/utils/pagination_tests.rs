@@ -133,6 +133,27 @@ fn offset_before_limit_is_understood_too() {
 }
 
 #[test]
+fn leading_empty_statements_are_removed_but_multiple_statements_are_not_rewritten() {
+    assert_eq!(
+        page("-- preface\n; ; SELECT 1 ;", 2, 2),
+        "SELECT 1 LIMIT 3 OFFSET 2"
+    );
+    let wrapped = wrap_paginated_query("; ; SELECT 1 LIMIT (4);", 2, 2)
+        .unwrap()
+        .unwrap();
+    assert!(wrapped.contains("\nSELECT 1 LIMIT (4)\n"), "{wrapped}");
+    assert!(paginate_query("; SELECT 1; SELECT 2;", 2, 2)
+        .unwrap()
+        .is_none());
+    assert!(!crate::sqlkind::supports_trailing_limit(
+        "; INSERT INTO t VALUES (1) RETURNING *"
+    ));
+    assert!(!crate::sqlkind::supports_trailing_limit(
+        "; WITH x AS (SELECT 1) DELETE FROM t RETURNING *"
+    ));
+}
+
+#[test]
 fn trailing_semicolons_are_dropped() {
     assert_eq!(
         page("SELECT * FROM t;", 10, 1),
