@@ -769,3 +769,16 @@ fn add_pk_column_keeps_existing_key_directions() {
         "{sql:?}"
     );
 }
+
+#[test]
+fn enum_column_metadata_becomes_a_quoted_qualified_type() {
+    let c = ColumnDef::from_value(&serde_json::json!({
+        "name": "m", "data_type": "ENUM(Mood \"x\")", "udt_schema": "App"
+    }))
+    .unwrap();
+    let sql = build_create_table("public", "t", &[c]).unwrap().remove(0);
+    assert!(sql.contains("\"m\" \"App\".\"Mood \"\"x\"\"\""), "{sql}");
+    let c = ColumnDef::from_value(&serde_json::json!({"name": "m", "data_type": "ENUM(mood)"}))
+        .unwrap();
+    assert!(build_create_table("public", "t", &[c]).unwrap()[0].contains("\"m\" \"mood\""));
+}
