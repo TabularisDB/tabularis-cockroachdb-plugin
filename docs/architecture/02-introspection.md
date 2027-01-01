@@ -274,20 +274,19 @@ Current value, on demand only: `SELECT last_value FROM <schema>.<sequence>`.
 
 Gated on v22.2 (functions) and v23.2 (procedures).
 
-```sql
-SELECT r.routine_name, r.routine_type, r.data_type, r.specific_name
-FROM information_schema.routines r
-WHERE r.routine_schema = $1
-ORDER BY r.routine_name
-```
-
-- Parameters: `information_schema.parameters` by `specific_name`, ordered by
-  `ordinal_position`.
-- Definition: `SHOW CREATE FUNCTION <schema>.<name>` or
-  `SHOW CREATE PROCEDURE <schema>.<name>`, column `create_statement`. It
-  returns every overload, so split by `specific_name` when there are several.
-- Built-in functions also show up in `pg_proc`. Filter by schema, never list
-  `pg_catalog` routines.
+- `get_routines` lists functions and procedures from `pg_proc` joined to
+  `pg_namespace`, scoped to the selected non-system schema. The result includes
+  `identity_args` to identify an overload.
+- Parameter and definition lookup resolve the overload to a `pg_proc` OID.
+  Parameters come from `information_schema.parameters`, ordered by
+  `ordinal_position` for `<name>_<oid>`.
+- Function definition: `pg_get_functiondef(oid)`. Procedure definition: read
+  `SHOW CREATE PROCEDURE`, resolve each returned header signature with
+  `to_regprocedure`, and return the statement matching the selected OID.
+- `build_routine_call_sql` with `identity_args` resolves the overload and casts
+  the arguments to its declared types. Without it, the legacy path builds
+  untyped SQL text without looking up an overload; callers may need to add
+  casts to disambiguate the call.
 
 ## Triggers
 
