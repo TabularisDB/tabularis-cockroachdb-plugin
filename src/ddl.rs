@@ -52,6 +52,9 @@ pub struct ColumnDef {
     pub length: Option<u64>,
     pub precision: Option<u64>,
     pub scale: Option<u64>,
+    pub generation_expression: Option<String>,
+    /// `STORED` or `VIRTUAL`.
+    pub generation_storage: Option<String>,
 }
 
 fn invalid(msg: impl Into<String>) -> PluginError {
@@ -105,6 +108,9 @@ impl ColumnDef {
             length: obj.get("character_maximum_length").and_then(Value::as_u64),
             precision: obj.get("numeric_precision").and_then(Value::as_u64),
             scale: obj.get("numeric_scale").and_then(Value::as_u64),
+            generation_expression: non_empty(obj.get("generation_expression")),
+            generation_storage: non_empty(obj.get("generation_storage"))
+                .map(|s| s.to_ascii_uppercase()),
         })
     }
 }
@@ -433,6 +439,32 @@ fn column_definition(col: &ColumnDef) -> Result<String, PluginError> {
     } else {
         None
     };
+    if let Some(expr) = &col.generation_expression {
+        if col.default_value.is_some() || col.is_auto_increment {
+            return Err(invalid(
+                "a generated column cannot have a default or auto-increment",
+            ));
+        }
+        let storage = match col.generation_storage.as_deref() {
+            Some(s @ ("STORED" | "VIRTUAL")) => s,
+            _ => {
+                return Err(invalid(format!(
+                    "generated column \"{}\" needs generation_storage STORED or VIRTUAL",
+                    col.name
+                )))
+            }
+        };
+        let expr = check_expression(expr, "a generation expression")?;
+        let not_null = if !col.is_nullable || col.is_pk {
+            " NOT NULL"
+        } else {
+            ""
+        };
+        return Ok(format!(
+            "{} {ty}{not_null} AS ({expr}) {storage}",
+            quote_ident(&col.name)
+        ));
+    }
     let mut def = format!("{} {}", quote_ident(&col.name), serial.unwrap_or(ty));
     if serial.is_none() {
         if !col.is_nullable || col.is_pk {
