@@ -55,6 +55,8 @@ pub struct ColumnDef {
     pub generation_expression: Option<String>,
     /// `STORED` or `VIRTUAL`.
     pub generation_storage: Option<String>,
+    /// One-based position in the primary key, when the caller knows it.
+    pub pk_position: Option<u64>,
 }
 
 fn invalid(msg: impl Into<String>) -> PluginError {
@@ -111,6 +113,7 @@ impl ColumnDef {
             generation_expression: non_empty(obj.get("generation_expression")),
             generation_storage: non_empty(obj.get("generation_storage"))
                 .map(|s| s.to_ascii_uppercase()),
+            pk_position: obj.get("pk_position").and_then(Value::as_u64),
         })
     }
 }
@@ -516,11 +519,15 @@ pub fn build_create_table(
         .iter()
         .map(column_definition)
         .collect::<Result<Vec<_>, _>>()?;
-    let pk: Vec<String> = columns
+    // Key order is the declared position, not the physical column order. Columns
+    // without a position keep their physical order, after the positioned ones.
+    let mut keyed: Vec<(usize, &ColumnDef)> = columns
         .iter()
-        .filter(|c| c.is_pk)
-        .map(|c| quote_ident(&c.name))
+        .enumerate()
+        .filter(|(_, c)| c.is_pk)
         .collect();
+    keyed.sort_by_key(|(i, c)| (c.pk_position.unwrap_or(u64::MAX), *i));
+    let pk: Vec<String> = keyed.iter().map(|(_, c)| quote_ident(&c.name)).collect();
     let has_pk = !pk.is_empty();
     if has_pk {
         lines.push(format!(
