@@ -58,17 +58,13 @@ The cancellation and termination handlers validate the session ID as
 
 ## Version-dependent capabilities
 
-Static flags describe the newest supported release. Some features do not
-exist on older ones (routines before v22.2, procedures before v23.2, `VECTOR`
-before v24.2). Two ways to handle them:
+Manifest flags and type choices (including `VECTOR`) are static. Some
+features do not exist on older servers. Version-gated RPCs report unsupported
+versions; static type choices do not change when the connection changes.
 
-1. Return a clear error from the RPC on an older server ("functions require
-   CockroachDB v22.2 or later; connected to v22.1.x").
-2. Opt in to `connection_metadata` and return per-connection `capabilities`
-   and `data_types` from `get_connection_metadata`, based on the parsed
-   version. The host then hides what the connected cluster does not support.
-   This is the better option once the basics work; see the host's
-   `CONNECTION_METADATA.md`.
+Per-connection negotiation via `connection_metadata` is future work: the plugin
+does not implement `get_connection_metadata` (it returns `-32601`). The host's
+`CONNECTION_METADATA.md` describes that optional contract.
 
 ## Plugin settings
 

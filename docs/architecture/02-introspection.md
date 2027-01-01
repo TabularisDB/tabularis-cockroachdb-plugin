@@ -26,9 +26,9 @@ WHERE database_name <> 'system'
 ORDER BY database_name
 ```
 
-`SHOW DATABASES` also returns `owner`, `primary_region`, `secondary_region`,
-`regions` and `survival_goal`. Keep them for the multi-region metadata in
-phase 7. `pg_database` works as a fallback (`WHERE datistemplate = false`).
+`SHOW DATABASES` can also return `owner`, `primary_region`, `secondary_region`,
+`regions` and `survival_goal`. `get_databases` returns database names, not
+these additional fields.
 
 Database size: not available cheaply. `pg_database_size()` does not exist,
 and summing `SHOW RANGES` is too expensive for a sidebar. Return no size.
@@ -52,9 +52,8 @@ FROM pg_catalog.pg_namespace n
 WHERE n.nspname = $1
 ```
 
-Schema grants use `aclexplode`, which exists from v22.2. Before that, return
-an empty grant list instead of failing. `SHOW GRANTS ON SCHEMA <schema>` is
-an alternative that works on every supported release.
+There is no schema-grants RPC. For SQL-editor inspection, use
+`SHOW GRANTS ON SCHEMA <schema>`; `aclexplode` is available from v22.2.
 
 ## `get_tables`
 
@@ -224,7 +223,9 @@ ORDER BY c.conname, k.ord
 Implement `get_all_foreign_keys_batch` with the same query without the table
 predicate.
 
-## Check constraints
+## Check constraints (catalog reference)
+
+There is no dedicated check-constraint RPC. Reference SQL:
 
 ```sql
 SELECT con.conname, pg_get_constraintdef(con.oid), con.convalidated
@@ -258,7 +259,9 @@ them back. Return it unchanged.
 - `get_view_columns`: the `get_columns` query; views have no primary key.
 - `refresh_materialized_view`: `REFRESH MATERIALIZED VIEW <schema>.<view>`.
 
-## Sequences
+## Sequences (catalog reference)
+
+There is no sequence-browsing RPC. Reference SQL:
 
 ```sql
 SELECT sequence_name, data_type, start_value, minimum_value, maximum_value, increment
@@ -334,20 +337,21 @@ itself with `execute_query`, then calls `create_trigger`; on an edit it drops th
 trigger first and tries to restore it if the new one fails. `drop_trigger` is a plain
 `DROP TRIGGER <name> ON <table>`, never `CASCADE`.
 
-## Enums and user-defined types
+## Enums and user-defined types (catalog reference)
+
+Column metadata identifies enum types, but there is no RPC to browse enum
+labels. Reference SQL:
 
 ```sql
 SELECT schema, name, values FROM [SHOW ENUMS FROM <database>.<schema>]
 ```
 
-Or `pg_type` joined with `pg_enum`, ordered by `enumsortorder`. The values
-feed the cell editor's dropdown and the binding casts in
-[03](./03-types.md).
+Alternatively, join `pg_type` to `pg_enum` and order by `enumsortorder`.
+See [03](./03-types.md) for binding support, which does not require a label list.
 
-## Multi-region metadata (phase 7)
+## Multi-region metadata
 
-- Database: `SHOW REGIONS FROM DATABASE <database>` and
+- Implemented: `get_tables` returns table `locality` from `SHOW TABLES`.
+- Not exposed by an RPC: database regions and survival goals. For SQL-editor
+  inspection, use `SHOW REGIONS FROM DATABASE <database>` and
   `SHOW SURVIVAL GOAL FROM DATABASE <database>`.
-- Table: `locality` from `SHOW TABLES` (above).
-- Show them in table metadata. They affect DDL generation
-  (`LOCALITY REGIONAL BY ROW` in `CREATE TABLE`), not query results.
