@@ -953,6 +953,31 @@ fn metadata_recreation_keeps_computed_columns() {
 }
 
 #[test]
+fn metadata_recreation_keeps_composite_key_order() {
+    let Some(mut p) = Plugin::start() else { return };
+    p.query("DROP TABLE IF EXISTS live_ck_copy");
+    fresh_table(&mut p, "live_ck_src", "a INT, b INT, PRIMARY KEY (b, a)");
+    let cols = p.call("get_columns", json!({"table":"live_ck_src"}));
+    let r = p.call(
+        "get_create_table_sql",
+        json!({"table":"live_ck_copy","columns":cols["result"]}),
+    );
+    for sql in r["result"].as_array().unwrap_or_else(|| panic!("{r}")) {
+        let e = p.query(sql.as_str().unwrap());
+        assert!(e.get("error").is_none(), "{e}");
+    }
+    let r = p.query("SELECT create_statement FROM [SHOW CREATE TABLE live_ck_copy]");
+    let ddl = r["result"]["rows"][0][0].as_str().unwrap().to_string();
+    assert!(ddl.contains("PRIMARY KEY (b ASC, a ASC)"), "{ddl}");
+    assert!(
+        ddl.find("a INT8").unwrap() < ddl.find("b INT8").unwrap(),
+        "{ddl}"
+    );
+    p.query("DROP TABLE live_ck_copy");
+    p.query("DROP TABLE live_ck_src");
+}
+
+#[test]
 fn batch_runs_in_order_and_reports_each_statement() {
     let Some(mut p) = Plugin::start() else { return };
     let r = p.call(

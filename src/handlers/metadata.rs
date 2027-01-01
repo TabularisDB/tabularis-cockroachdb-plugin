@@ -206,6 +206,7 @@ async fn fetch_columns(
             is_pk: r.get(14),
             udt_schema: r.get(15),
             attgenerated: r.get(16),
+            pk_position: r.get(17),
         })
         .collect())
 }

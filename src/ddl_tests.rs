@@ -837,3 +837,21 @@ fn generated_columns_keep_their_expression_and_storage() {
         .unwrap();
     assert!(build_create_table("s", "t", &[with_default]).is_err());
 }
+
+#[test]
+fn primary_key_follows_the_declared_position() {
+    use serde_json::json;
+    let col = |n: &str, pos: serde_json::Value| {
+        ColumnDef::from_value(&json!({"name":n,"data_type":"INT8","is_pk":true,"pk_position":pos}))
+            .unwrap()
+    };
+    let sql = build_create_table("s", "t", &[col("a", json!(2)), col("b", json!(1))])
+        .unwrap()
+        .remove(0);
+    assert!(sql.contains("PRIMARY KEY (\"b\", \"a\")"), "{sql}");
+    assert!(sql.find("\"a\" INT8").unwrap() < sql.find("\"b\" INT8").unwrap());
+    let sql = build_create_table("s", "t", &[col("a", json!(null)), col("b", json!(null))])
+        .unwrap()
+        .remove(0);
+    assert!(sql.contains("PRIMARY KEY (\"a\", \"b\")"), "{sql}");
+}
