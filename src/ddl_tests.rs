@@ -815,3 +815,25 @@ fn separate_length_precision_and_scale_are_applied_once() {
             .contains("\"a\" INT8")
     );
 }
+
+#[test]
+fn generated_columns_keep_their_expression_and_storage() {
+    use serde_json::json;
+    let sql = |storage: serde_json::Value| {
+        let cols = [
+            ColumnDef::from_value(&json!({"name":"a","data_type":"INT8","is_pk":true})).unwrap(),
+            ColumnDef::from_value(&json!({"name":"b","data_type":"INT8","is_generated":true,
+                "generation_expression":"a * 2","generation_storage":storage}))
+            .unwrap(),
+        ];
+        build_create_table("s", "t", &cols)
+    };
+    assert!(sql(json!("STORED")).unwrap()[0].contains("\"b\" INT8 AS (a * 2) STORED"));
+    assert!(sql(json!("virtual")).unwrap()[0].contains("AS (a * 2) VIRTUAL"));
+    assert!(sql(json!(null)).is_err());
+    let with_default =
+        ColumnDef::from_value(&json!({"name":"b","data_type":"INT8","default_value":"1",
+        "generation_expression":"a","generation_storage":"STORED"}))
+        .unwrap();
+    assert!(build_create_table("s", "t", &[with_default]).is_err());
+}

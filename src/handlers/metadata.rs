@@ -205,6 +205,7 @@ async fn fetch_columns(
             comment: r.get(13),
             is_pk: r.get(14),
             udt_schema: r.get(15),
+            attgenerated: r.get(16),
         })
         .collect())
 }

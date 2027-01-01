@@ -117,7 +117,7 @@ impl TableFilter {
 /// 0 table_name, 1 name, 2 crdb_sql_type, 3 data_type, 4 udt_name,
 /// 5 is_nullable, 6 default, 7 is_identity, 8 is_generated,
 /// 9 generation_expression, 10 char length, 11 numeric precision,
-/// 12 numeric scale, 13 comment, 14 is_pk, 15 udt_schema.
+/// 12 numeric scale, 13 comment, 14 is_pk, 15 udt_schema, 16 attgenerated.
 ///
 /// The primary-key sub-select joins `key_column_usage` on **table name as
 /// well as constraint name**: every primary key is called `<table>_pkey`, so
@@ -130,12 +130,13 @@ pub fn columns_sql(filter: TableFilter) -> String {
                 c.column_default::STRING, c.is_identity::STRING, c.is_generated::STRING, \
                 c.generation_expression::STRING, c.character_maximum_length::INT8, \
                 c.numeric_precision::INT8, c.numeric_scale::INT8, d.description::STRING, \
-                (pk.column_name IS NOT NULL) AS is_pk, c.udt_schema::STRING \
+                (pk.column_name IS NOT NULL) AS is_pk, c.udt_schema::STRING, att.attgenerated::STRING \
          FROM information_schema.columns c \
          LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema \
          LEFT JOIN pg_catalog.pg_class cls ON cls.relname = c.table_name AND cls.relnamespace = n.oid \
          LEFT JOIN pg_catalog.pg_description d ON d.objoid = cls.oid AND d.objsubid = c.ordinal_position \
                 AND d.classoid = 'pg_catalog.pg_class'::REGCLASS \
+         LEFT JOIN pg_catalog.pg_attribute att ON att.attrelid = cls.oid AND att.attname = c.column_name \
          LEFT JOIN ( \
              SELECT kcu.table_name, kcu.column_name \
              FROM information_schema.table_constraints tc \
@@ -239,6 +240,7 @@ pub struct ColumnRow {
     pub comment: Option<String>,
     pub is_pk: bool,
     pub udt_schema: Option<String>,
+    pub attgenerated: Option<String>,
 }
 
 pub fn column_json(r: &ColumnRow) -> Value {
@@ -284,6 +286,11 @@ pub fn column_json(r: &ColumnRow) -> Value {
         "numeric_scale": r.num_scale.filter(|_| keep_precision),
         "comment": r.comment.as_deref().filter(|c| !c.is_empty()),
         "udt_schema": r.udt_schema.as_deref().filter(|_| r.data_type.eq_ignore_ascii_case("USER-DEFINED")),
+        "generation_storage": match r.attgenerated.as_deref() {
+            Some("s") => Some("STORED"),
+            Some("v") => Some("VIRTUAL"),
+            _ => None,
+        },
         "is_generated": generated,
         "generation_expression": r.generation_expression.as_deref().filter(|g| !g.is_empty()),
     })

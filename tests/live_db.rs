@@ -929,6 +929,30 @@ fn metadata_recreation_keeps_length_precision_and_scale() {
 }
 
 #[test]
+fn metadata_recreation_keeps_computed_columns() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_gen_src",
+        "id INT PRIMARY KEY, a INT, b INT AS (a * 2) STORED, c INT AS (a * 3) VIRTUAL",
+    );
+    let cols = p.call("get_columns", json!({"table":"live_gen_src"}));
+    let r = p.call(
+        "get_create_table_sql",
+        json!({"table":"live_gen_copy","columns":cols["result"]}),
+    );
+    p.query("DROP TABLE IF EXISTS live_gen_copy");
+    for sql in r["result"].as_array().unwrap_or_else(|| panic!("{r}")) {
+        let e = p.query(sql.as_str().unwrap());
+        assert!(e.get("error").is_none(), "{e}");
+    }
+    let rows = rows_of(&mut p, "SELECT attname, attgenerated FROM pg_attribute WHERE attrelid = 'live_gen_copy'::REGCLASS AND attname IN ('b','c') ORDER BY 1");
+    assert_eq!(rows, [json!(["b", "s"]), json!(["c", "v"])]);
+    p.query("DROP TABLE live_gen_copy");
+    p.query("DROP TABLE live_gen_src");
+}
+
+#[test]
 fn batch_runs_in_order_and_reports_each_statement() {
     let Some(mut p) = Plugin::start() else { return };
     let r = p.call(
