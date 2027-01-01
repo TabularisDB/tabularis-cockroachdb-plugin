@@ -7,7 +7,7 @@
 #
 # Needs Docker, python3 and a built plugin (`cargo build`). Starts one container
 # on port 26260, generates a CA, node and client certificates, runs the
-# scenarios, and removes the container and the certificates.
+# scenarios, and removes only the container started by this run and its temporary certificates.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -17,7 +17,13 @@ export CERTS_DIR="$(mktemp -d)"
 export SECURE_PORT="${SECURE_PORT:-26260}"
 export PLUGIN_BIN="${PLUGIN_BIN:-target/debug/cockroachdb-plugin}"
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$CERTS_DIR"; }
+CONTAINER_ID=
+cleanup() {
+  if [ -n "$CONTAINER_ID" ]; then
+    docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$CERTS_DIR"
+}
 trap cleanup EXIT
 [ -x "$PLUGIN_BIN" ] || { echo "build the plugin first: cargo build" >&2; exit 2; }
 
@@ -32,15 +38,18 @@ docker run --rm --entrypoint sh -v "$CERTS_DIR:/certs" "$IMAGE" -c '
 
 echo "== secure node ($IMAGE)"
 # The keys are copied inside the container: CockroachDB rejects loose key permissions.
-docker run -d --name "$NAME" --entrypoint sh -p "$SECURE_PORT:26257" -v "$CERTS_DIR:/src:ro" "$IMAGE" -c '
+if ! started_id=$(docker run -d --name "$NAME" --entrypoint sh -p "$SECURE_PORT:26257" -v "$CERTS_DIR:/src:ro" "$IMAGE" -c '
   mkdir -p /c && cp /src/ca.crt /src/node.crt /src/node.key /src/client.root.crt /src/client.root.key /c/ &&
   chmod 600 /c/*.key &&
-  exec /cockroach/cockroach start-single-node --certs-dir=/c --listen-addr=0.0.0.0:26257 --advertise-addr=localhost' >/dev/null
+  exec /cockroach/cockroach start-single-node --certs-dir=/c --listen-addr=0.0.0.0:26257 --advertise-addr=localhost'); then
+  exit 1
+fi
+CONTAINER_ID=$started_id
 for _ in $(seq 1 30); do
-  docker exec "$NAME" /cockroach/cockroach sql --certs-dir=/c -e "SELECT 1" >/dev/null 2>&1 && break
+  docker exec "$CONTAINER_ID" /cockroach/cockroach sql --certs-dir=/c -e "SELECT 1" >/dev/null 2>&1 && break
   sleep 1
 done
-docker exec "$NAME" /cockroach/cockroach sql --certs-dir=/c -e \
+docker exec "$CONTAINER_ID" /cockroach/cockroach sql --certs-dir=/c -e \
   "CREATE USER appuser; CREATE USER pwuser WITH PASSWORD 'secret123'; GRANT admin TO appuser; GRANT admin TO pwuser" >/dev/null
 
 echo "== connection scenarios"
