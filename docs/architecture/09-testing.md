@@ -34,7 +34,10 @@ every test, with the node configured through these variables:
 | `COCKROACH_PORT` | Node port. | `26257` (the default) |
 | `REQUIRE_LIVE_DB` | Turns a missing `COCKROACH_HOST` into a failure. | `1` |
 
-The nodes run `--insecure`, as `root` on `defaultdb`.
+**Run live tests only on a disposable CockroachDB node.** The test nodes run
+`--insecure`; tests connect as `root` to `defaultdb` and drop fixed-name
+objects, including `DROP SCHEMA IF EXISTS live_introspection CASCADE` before
+seeding. Existing objects with these names are not protected.
 
 **A skipped test is reported as passed.** Rust has no "skipped" result, so a
 live test with no node returns early and counts as a success. `REQUIRE_LIVE_DB`
@@ -44,8 +47,7 @@ leave it unset to run the pure tests without a node. The variable names are
 read in two places only, `tests/live_db.rs` and `src/testenv.rs`; keep them in
 step with `.github/workflows/ci.yml`.
 
-The tests create their own schema and tables and drop them when they finish.
-Cover at least:
+Live coverage includes:
 
 - `test_connection` returns the version string; a wrong port fails cleanly.
 - Two tables in one schema that both have an index called `idx_name`;
