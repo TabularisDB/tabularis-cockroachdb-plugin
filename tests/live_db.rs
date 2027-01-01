@@ -723,6 +723,24 @@ fn pagination_preserves_a_parenthesized_limit_and_offset() {
 }
 
 #[test]
+fn pagination_handles_escaped_byte_literals() {
+    let Some(mut p) = Plugin::start() else { return };
+    let mut replies = Vec::new();
+    for literal in [r"b'a\'b'", r"b'\x61\x27\x62'"] {
+        let query = format!("SELECT {literal}, i FROM generate_series(1, 4) AS g(i) ORDER BY i");
+        let r = p.call(
+            "execute_query",
+            json!({"query": query, "limit": 2, "page": 2}),
+        );
+        assert_eq!(r["result"]["rows"][0][1], 3, "{r}");
+        assert_eq!(r["result"]["rows"][1][1], 4, "{r}");
+        assert_eq!(r["result"]["pagination"]["page"], 2, "{r}");
+        replies.push(r["result"]["rows"].clone());
+    }
+    assert_eq!(replies[0], replies[1]);
+}
+
+#[test]
 fn pagination_fetches_one_extra_row_to_report_has_more() {
     let Some(mut p) = Plugin::start() else { return };
     let page = |p: &mut Plugin, n: u64| {

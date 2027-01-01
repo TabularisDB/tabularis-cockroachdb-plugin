@@ -116,6 +116,22 @@ fn dollar_quotes_hide_their_contents_and_placeholders_are_not_quotes() {
 }
 
 #[test]
+fn byte_literal_escapes_are_opaque_to_the_scanner() {
+    for sql in [r"b'a\';b'", r"B'a\';b'", r"b'\x61\x27\x62'"] {
+        let scanned = scan(sql);
+        assert!(scanned.complete, "{sql}");
+        assert_eq!(scanned.tokens.len(), 1, "{sql}");
+        let token = &scanned.tokens[0];
+        assert_eq!(token.kind, Kind::Str);
+        assert_eq!(&sql[token.start..token.end], sql);
+    }
+    assert!(!scan(r"b'a\'").complete);
+    for sql in [r"'a\'", r"ab'a\'", r#""b\""#] {
+        assert!(scan(sql).complete, "{sql}");
+    }
+}
+
+#[test]
 fn reports_unterminated_text() {
     for sql in [
         "SELECT 'abc",
