@@ -22,13 +22,12 @@ Copy the session and cancellation design from the PostgreSQL plugin
   `BEGIN READ WRITE`, not `BEGIN`. A cluster or role can set
   `default_transaction_read_only = on`; a plain `BEGIN` then fails on the
   first write.
-- **Check the session state before issuing transaction statements.** An
-  extra `BEGIN` while the user has a transaction open, or a `COMMIT` /
-  `ROLLBACK` the user did not ask for, aborts the user's whole transaction on
-  CockroachDB. Use the connection's transaction status (`ReadyForQuery`:
-  idle, in transaction, failed) before the driver adds any statement of its
-  own.
-- Report `in_transaction` to the host after each batch, from the same status.
+- The driver classifies transaction-control statements during execution and
+  checks `SHOW TRANSACTION STATUS` afterward, falling back to the classified
+  state if the server check fails.
+- Only requests with an editor `session_id` report `in_transaction`. Without
+  it, single-query replies return the query result directly and batch replies
+  return the statement array directly; errors use their usual RPC shapes.
 
 ## Retries (`SQLSTATE 40001`)
 
@@ -40,22 +39,13 @@ to the client. The driver has to handle the rest.
 | Situation | What to do |
 | --- | --- |
 | Single statement, no open transaction (implicit transaction) | Retry up to `retryMaxAttempts` times, with exponential backoff and jitter (10 ms, 20 ms, 40 ms, ..., capped at 1 s). |
-| Driver-owned write transaction (CRUD save) | Retry the whole transaction with the `SAVEPOINT cockroach_restart` protocol, below. |
+| Driver-owned write transaction (CRUD save) | Retry the whole driver-owned transaction, up to `retryMaxAttempts` times. |
 | User's explicit transaction (`BEGIN` in the editor) | Do **not** retry. Return the error. The transaction is now aborted; only `ROLLBACK` works. |
 | `40003` (`statement_completion_unknown`) | Never retry. The statement may or may not have committed; say so in the error. |
 
-The retry protocol for driver-owned transactions:
-
-```sql
-BEGIN READ WRITE;
-SAVEPOINT cockroach_restart;
--- statements
-RELEASE SAVEPOINT cockroach_restart;
-COMMIT;
--- on 40001 before COMMIT:
-ROLLBACK TO SAVEPOINT cockroach_restart;
--- then run the statements again
-```
+Each driver-owned CRUD attempt runs `BEGIN READ WRITE`, the write, then
+`COMMIT`. After a `40001`, the driver rolls back before starting a new
+attempt; it does not use a restart savepoint.
 
 Retries apply to statements whose effect does not depend on what the client
 saw. Never retry a statement after part of its result has been streamed to
@@ -83,11 +73,13 @@ autocommit, the caller must place it outside the explicit transaction.
 ## Session scope
 
 - Schema: `SET search_path TO <schema>` when the host sends a schema.
-- Timeout: `SET statement_timeout = '<ms>ms'` when the host sends one.
-  `0` disables.
-- Settings changed by the user in a session (`SET ...`) stay on the pinned
-  connection. A connection returns to the pool only after `ROLLBACK` and
-  `RESET ALL`. Otherwise the next borrower inherits the session's settings.
+- There is no request-level statement timeout. Issue SQL such as
+  `SET statement_timeout = '500ms'` on the same connection as the work (for
+  example, in the same batch or an open editor transaction).
+- A connection is pinned across requests only while an editor session has an
+  open transaction. `SET` alone does not pin it. Dirty connections are reset
+  before reuse; releasing a pin rolls back and resets the connection. Idle
+  pins become eligible for cleanup after 30 minutes.
 - Temporary tables need `experimental_enable_temp_tables = on` in the
   session. Do not enable it on the user's behalf; let the server error say so.
 
