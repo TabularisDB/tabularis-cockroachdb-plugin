@@ -634,8 +634,17 @@ fn bind_array_literal(
         .column_type
         .and_then(|t| t.trim().strip_suffix("[]"))
         .is_some_and(|t| kind_of(t) == Kind::Bytes);
+    let json = opts
+        .column_type
+        .and_then(|t| t.trim().strip_suffix("[]"))
+        .is_some_and(|t| kind_of(t) == Kind::Json);
     let max = opts.max_blob_size.unwrap_or(DEFAULT_MAX_BLOB_SIZE);
-    cast_array_text(idx, array_literal(arr, bytes.then_some(max))?, opts)
+    let literal = if json {
+        jsonb_array_literal(arr)
+    } else {
+        array_literal(arr, bytes.then_some(max))?
+    };
+    cast_array_text(idx, literal, opts)
 }
 
 fn blob_array_element(value: &str, max: u64) -> Result<Option<String>, PluginError> {
@@ -653,6 +662,23 @@ fn blob_array_element(value: &str, max: u64) -> Result<Option<String>, PluginErr
 /// and `"`. BYTES elements use the server's hex form, not the host BLOB text.
 pub fn pg_array_literal(arr: &[Value]) -> Result<String, PluginError> {
     array_literal(arr, None)
+}
+
+/// `JSONB[]`: every element is one JSON document, serialized before SQL array
+/// quoting, so the string `"a"` and the object `{"a":1}` stay different. An
+/// element of `null` is SQL NULL, as in other array types.
+fn jsonb_array_literal(arr: &[Value]) -> String {
+    let parts: Vec<String> = arr
+        .iter()
+        .map(|v| match v {
+            Value::Null => "NULL".to_string(),
+            _ => format!(
+                "\"{}\"",
+                v.to_string().replace('\\', "\\\\").replace('"', "\\\"")
+            ),
+        })
+        .collect();
+    format!("{{{}}}", parts.join(","))
 }
 
 fn array_literal(arr: &[Value], byte_limit: Option<u64>) -> Result<String, PluginError> {
