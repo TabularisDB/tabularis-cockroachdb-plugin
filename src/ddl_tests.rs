@@ -411,7 +411,13 @@ fn add_column_serial_and_comment() {
 #[test]
 fn a_new_primary_key_column_is_added_then_the_key_is_altered() {
     // ADD COLUMN .. PRIMARY KEY fails when the table already has a key.
-    let sql = build_add_column("s", "t", &pk(col("tenant", "INT8")), &["id".into()]).unwrap();
+    let sql = build_add_column(
+        "s",
+        "t",
+        &pk(col("tenant", "INT8")),
+        &[("id".into(), false)],
+    )
+    .unwrap();
     assert_eq!(
         sql[0],
         "ALTER TABLE \"s\".\"t\" ADD COLUMN \"tenant\" INT8 NOT NULL"
@@ -739,4 +745,17 @@ fn view_statements() {
     assert!(build_create_view("s", "v", "SELECT 1; DROP TABLE t").is_err());
     assert!(build_replace_view("s", "v", "").is_err());
     assert!(build_drop_view("s", " ").is_err());
+}
+
+#[test]
+fn add_pk_column_keeps_existing_key_directions() {
+    let c = ColumnDef {
+        is_pk: true,
+        ..col("version", "INT8")
+    };
+    let sql = build_add_column("s", "t", &c, &[("id".into(), true), ("a".into(), false)]).unwrap();
+    assert!(
+        sql[1].ends_with("USING COLUMNS (\"id\" DESC, \"a\", \"version\")"),
+        "{sql:?}"
+    );
 }

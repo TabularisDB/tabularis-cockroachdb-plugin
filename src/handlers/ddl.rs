@@ -180,7 +180,7 @@ async fn primary_key_columns(
     conn: &ConnectionParams,
     schema: &str,
     table: &str,
-) -> Result<Vec<String>, PluginError> {
+) -> Result<Vec<(String, bool)>, PluginError> {
     let entry = client::get_pool(conn, PoolKind::Metadata)?;
     let client = entry.pool.get().await.map_err(client::pool_error)?;
     let rows = client
@@ -199,7 +199,34 @@ async fn primary_key_columns(
         )
         .await
         .map_err(|e| PluginError::internal(format!("cannot read the primary key of \"{schema}\".\"{table}\": {e}")))?;
-    Ok(rows.iter().map(|r| r.get(0)).collect())
+    let names: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Directions are only in SHOW INDEXES.
+    let show = format!(
+        "SELECT column_name::STRING, direction::STRING FROM [SHOW INDEXES FROM {}] \
+         WHERE index_name = $1 AND NOT storing AND NOT implicit",
+        crate::introspection::qualified(schema, table)
+    );
+    let pk_name: String = client
+        .query_one(
+            "SELECT tc.constraint_name::STRING FROM information_schema.table_constraints tc \
+             WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = $1 AND tc.table_name = $2",
+            &[&schema, &table],
+        )
+        .await?
+        .get(0);
+    let dirs = client.query(&show, &[&pk_name]).await?;
+    Ok(names
+        .into_iter()
+        .map(|n| {
+            let desc = dirs
+                .iter()
+                .any(|r| r.get::<_, String>(0) == n && r.get::<_, String>(1) == "DESC");
+            (n, desc)
+        })
+        .collect())
 }
 
 // ---- executors ------------------------------------------------------------------------------
