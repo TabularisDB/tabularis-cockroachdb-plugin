@@ -107,11 +107,12 @@ pub fn check_type(raw: &str) -> Result<String, PluginError> {
             || matches!(c, ' ' | '_' | '(' | ')' | ',' | '[' | ']' | '.')
             || (in_quotes && matches!(c, '-' | '@'))
     });
+    let scanned = scan(t);
     let mut depth = 0i32;
-    for c in t.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
+    for token in scanned.tokens {
+        match token.kind {
+            Kind::Open => depth += 1,
+            Kind::Close => depth -= 1,
             _ => {}
         }
         if depth < 0 {
@@ -122,7 +123,7 @@ pub fn check_type(raw: &str) -> Result<String, PluginError> {
         || t.len() > 200
         || !ok_chars
         || depth != 0
-        || !t.matches('"').count().is_multiple_of(2)
+        || !scanned.complete
         || !valid_collation(t)
     {
         return Err(invalid(format!("'{raw}' is not a valid column type")));
