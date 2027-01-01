@@ -75,11 +75,13 @@ Pure function, unit-tested: `parse_connection_uri(&str) -> Result<UriParts>`.
 
 ## Pooling
 
-- One pool per connection profile and database. The pool key includes `host`,
-  `port`, `database`, `username`, every TLS field, `options`, and
-  `application_name`. A key that leaves out TLS or routing fields hands one
-  cluster's connections to another profile.
-- Pool size comes from the `poolMaxSize` setting (default 10).
+- Query and metadata workloads use separate pools. The key includes the
+  effective endpoint, database, credentials, TLS fields, routing options,
+  application name, pool kind, and configured pool size.
+- `poolMaxSize` (default 10) caps each pool separately, not both combined.
+- A changed local forwarding port selects a different key. Identical settings
+  can select the same cached pool even after the host starts a new tunnel;
+  there is no tunnel-session ID in the key.
 - Database switching opens a separate pool for the other database instead of
   running `SET database` on a pooled connection. `SET database = <db>` does
   work on CockroachDB, but a pooled connection with a changed database breaks
@@ -148,7 +150,8 @@ with fixtures from several releases and from a vanilla PostgreSQL `version()`.
 - `test_connection`: connect (outside the pool), run the bootstrap, and return
   `{ "success": true, "version": "<full version string>" }`. Return the
   server's error text otherwise, including the SQLSTATE.
-- `ping`: `SELECT 1` on a pooled connection.
+- `ping`: `SELECT 1` on a query-pool connection. If no connection can be
+  checked out within the one-second pool wait, it returns a busy-pool error.
 
 ## Common errors
 
