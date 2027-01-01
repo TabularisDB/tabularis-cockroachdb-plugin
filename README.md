@@ -225,9 +225,11 @@ connection settings can reuse an existing entry.
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `poolMaxSize` | `10` | Maximum connections in each of the separate query and metadata pools. |
-| `retryMaxAttempts` | `3` | Automatic retries, on `40001`, of statements run outside a transaction and of row edits. `0` disables retries. |
-| `applicationName` | `tabularis` | `application_name` reported to the cluster. |
+| `poolMaxSize` | `10` | Positive integer, capped at `1000`, for each of the separate query and metadata pools. |
+| `retryMaxAttempts` | `3` | Nonnegative integer, capped at `100`; `0` disables retries. Applies on `40001` to implicit statements and whole driver-owned CRUD transactions, not user transactions. |
+| `applicationName` | `tabularis` | `application_name` reported to the cluster. Whitespace is trimmed; blank keeps the default. |
+
+Missing or invalid setting values keep their defaults.
 
 ## Supported CockroachDB Data Types
 
