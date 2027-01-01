@@ -11,13 +11,9 @@ the driver uses:
 | `username`, `password` | Password auth. An empty password is valid for certificate auth and `--insecure` clusters. |
 | `database` | Initial database, used exactly as given (surrounding spaces are part of the name). Default `defaultdb` when empty. |
 | `ssl_mode`, `ssl_ca`, `ssl_cert`, `ssl_key` | TLS, see below. |
-| `connection_uri` | The raw URI when the user imported a connection string. Read it for parameters the decomposed fields cannot carry (`options`, `sslrootcert`, `application_name`). |
-| `extra` | Plugin-owned fields and secrets, if a UI extension adds any (phase 7). |
+| `connection_uri` | The raw connection URI. See the precedence rules below. |
+| `extra.cluster` | Cluster routing fallback when the URI omits `options`. |
 | `ssh_*`, `k8s_*` | Tunnels are set up by the host; the driver receives the local endpoint in `host`/`port`. |
-
-The scaffold's `ConnectionParams` in `src/models.rs` only reads `driver`,
-`host`, `port`, `database`, `username`, `password` and `ssl_mode`. Extend it
-with the TLS paths, `connection_uri` and `extra`.
 
 ## Connection strings
 
@@ -50,6 +46,16 @@ CockroachDB first.
   - `application_name`: overrides the `applicationName` setting.
   - `user`, `password`: fallbacks when the userinfo part is empty.
 - Unknown parameters are ignored, not rejected.
+
+When both decomposed fields and a URI are supplied:
+
+| Setting | Precedence (highest first) |
+| --- | --- |
+| Host, port, database, username, password | Usable decomposed field, then URI value, then driver default if available. Empty database/password and blank host/username fall back; spaces in a nonempty database name or password are preserved. |
+| TLS mode | URI `sslmode`, then `ssl_mode`, then `prefer`. |
+| TLS paths | URI `sslrootcert`, `sslcert`, `sslkey`, then the corresponding `ssl_ca`, `ssl_cert`, `ssl_key` fields. |
+| Application name | URI `application_name`, then plugin setting `applicationName`. |
+| Routing | URI `options`, then nonblank `extra.cluster` formatted as `--cluster=<id>`. |
 
 Pure function, unit-tested: `parse_connection_uri(&str) -> Result<UriParts>`.
 
