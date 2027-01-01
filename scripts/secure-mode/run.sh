@@ -5,6 +5,7 @@
 #
 #   scripts/secure-mode/run.sh [image]      image defaults to cockroachdb/cockroach:latest
 #
+# Overrides: SECURE_PORT (26260), PLUGIN_BIN (target/debug/cockroachdb-plugin).
 # Needs Docker, python3 and a built plugin (`cargo build`). Starts one container
 # on port 26260, generates a CA, node and client certificates, runs the
 # scenarios, and removes the container and the certificates.

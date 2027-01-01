@@ -8,6 +8,7 @@ Needs an account, so CI does not run it. Usage:
     python3 scripts/cloud-check/run.py
 
 Add `&options=--cluster%3D<routing-id>` to the URL if your cluster needs it.
+Overrides: PLUGIN_BIN (target/debug/cockroachdb-plugin), CANCEL_TRIALS (5).
 The script creates and drops a table and a function named `cloud_chk_*` in
 the URL's database. It prints the exact server text for every failure so it
 can be pasted into the issue. The password is never printed.
