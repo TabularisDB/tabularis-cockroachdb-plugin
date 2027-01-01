@@ -43,6 +43,45 @@ fn alter_column_distinguishes_invalid_defaults_from_clearing() {
     });
 }
 
+#[test]
+fn create_index_validates_all_columns_without_reordering() {
+    crate::client::block_on(async {
+        let mut params = json!({"schema": "public", "table": "t", "index_name": "ix"});
+        assert_eq!(
+            get_create_index_sql(json!(1), &params).await["error"]["code"],
+            -32602
+        );
+        for invalid in [json!({}), json!([]), json!("a")] {
+            params["columns"] = invalid;
+            assert_eq!(
+                get_create_index_sql(json!(1), &params).await["error"]["code"],
+                -32602
+            );
+        }
+        for invalid in [Value::Null, json!(1), json!("  ")] {
+            params["columns"] = json!(["b", invalid]);
+            let reply = get_create_index_sql(json!(1), &params).await;
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+            assert!(reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("columns[1]"));
+            assert!(reply.get("result").is_none());
+        }
+        for (columns, expected) in [
+            (json!(["b"]), "(\"b\")"),
+            (json!(["b", "a"]), "(\"b\", \"a\")"),
+        ] {
+            params["columns"] = columns;
+            let reply = get_create_index_sql(json!(1), &params).await;
+            assert!(
+                reply["result"][0].as_str().unwrap().ends_with(expected),
+                "{reply}"
+            );
+        }
+    });
+}
+
 fn connection() -> Option<ConnectionParams> {
     let (host, port) = crate::testenv::live_node()?;
     Some(ConnectionParams::from_value(&json!({

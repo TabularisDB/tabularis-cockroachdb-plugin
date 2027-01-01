@@ -137,15 +137,23 @@ async fn create_index(params: &Value) -> Result<Value, PluginError> {
         .get("index_name")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let columns: Vec<String> = params
+    let columns = params
         .get("columns")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
+        .filter(|columns| !columns.is_empty())
+        .ok_or_else(|| PluginError::invalid_params("columns must be a nonempty array"))?
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            value
+                .as_str()
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    PluginError::invalid_params(format!("columns[{i}] must be a nonblank string"))
+                })
         })
-        .unwrap_or_default();
+        .collect::<Result<Vec<_>, _>>()?;
     let unique = params
         .get("is_unique")
         .and_then(Value::as_bool)
