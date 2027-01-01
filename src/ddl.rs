@@ -48,6 +48,10 @@ pub struct ColumnDef {
     pub comment: Option<String>,
     /// Schema of a user-defined type reported as `ENUM(<name>)`.
     pub udt_schema: Option<String>,
+    /// Modifiers reported separately by `get_columns`.
+    pub length: Option<u64>,
+    pub precision: Option<u64>,
+    pub scale: Option<u64>,
 }
 
 fn invalid(msg: impl Into<String>) -> PluginError {
@@ -98,6 +102,9 @@ impl ColumnDef {
             default_value,
             comment: non_blank_comment(obj.get("comment")),
             udt_schema: non_empty(obj.get("udt_schema")),
+            length: obj.get("character_maximum_length").and_then(Value::as_u64),
+            precision: obj.get("numeric_precision").and_then(Value::as_u64),
+            scale: obj.get("numeric_scale").and_then(Value::as_u64),
         })
     }
 }
@@ -362,11 +369,39 @@ fn enum_metadata_type(data_type: &str, schema: Option<&str>) -> Option<String> {
     })
 }
 
+/// Add the length, precision and scale that `get_columns` returns in their own
+/// fields to a bare base type. A type that already has modifiers is untouched.
+fn with_modifiers(checked: String, col: &ColumnDef) -> String {
+    let head = checked.trim_end_matches("[]");
+    let suffix = &checked[head.len()..];
+    if head.contains('(')
+        || head.contains('"')
+        || head.contains(' ') && !head.to_ascii_uppercase().starts_with("CHARACTER")
+    {
+        return checked;
+    }
+    let modifier = match head.to_ascii_uppercase().as_str() {
+        "STRING" | "VARCHAR" | "CHAR" | "CHARACTER" | "CHARACTER VARYING" | "BIT" | "VARBIT" => {
+            col.length.map(|l| l.to_string())
+        }
+        "DECIMAL" | "NUMERIC" | "DEC" => match (col.precision, col.scale) {
+            (Some(p), Some(s)) => Some(format!("{p},{s}")),
+            (Some(p), None) => Some(p.to_string()),
+            _ => None,
+        },
+        _ => None,
+    };
+    match modifier {
+        Some(m) => format!("{head}({m}){suffix}"),
+        None => checked,
+    }
+}
+
 fn column_definition(col: &ColumnDef) -> Result<String, PluginError> {
     require_name(&col.name, "a column name")?;
     let data_type = enum_metadata_type(&col.data_type, col.udt_schema.as_deref())
         .unwrap_or_else(|| col.data_type.clone());
-    let checked_type = check_type(&data_type)?;
+    let checked_type = with_modifiers(check_type(&data_type)?, col);
     let ty = if col.default_value.is_some() {
         // A supplied SERIAL spelling must not generate a second default either.
         match checked_type.to_ascii_uppercase().as_str() {
