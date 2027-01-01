@@ -27,8 +27,9 @@ just dev-install         # Build and install into the local Tabularis plugins di
 ```
 
 Tests that need a server skip without `COCKROACH_HOST` (Rust reports a skip as
-a pass). CI sets `REQUIRE_LIVE_DB=1` to make a missing host a failure; run the
-same way locally with
+a pass). CI sets `REQUIRE_LIVE_DB=1` to make a missing host a failure.
+**Use only a disposable node:** the tests use `root` on `defaultdb` and drop
+fixed-name objects, including `live_introspection` with `CASCADE`. Run locally with
 `COCKROACH_HOST=127.0.0.1 REQUIRE_LIVE_DB=1 cargo test`.
 
 Local cluster for manual and live tests:

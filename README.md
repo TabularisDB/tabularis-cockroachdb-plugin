@@ -320,7 +320,9 @@ echo '{"jsonrpc":"2.0","method":"initialize","id":1}' | ./target/debug/cockroach
 
 Tests that need a server run against a real CockroachDB node: the integration
 tests in `tests/live_db.rs`, and the decoding and binding tests inside the
-crate. Point them at the local node from above:
+crate. **Use only a disposable CockroachDB node.** The tests use `root` on
+`defaultdb` and drop fixed-name objects, including `live_introspection`
+with `CASCADE`. Point them at the disposable local node from above:
 
 ```bash
 COCKROACH_HOST=127.0.0.1 cargo test
