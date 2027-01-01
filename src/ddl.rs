@@ -46,6 +46,8 @@ pub struct ColumnDef {
     pub is_auto_increment: bool,
     pub default_value: Option<String>,
     pub comment: Option<String>,
+    /// Schema of a user-defined type reported as `ENUM(<name>)`.
+    pub udt_schema: Option<String>,
 }
 
 fn invalid(msg: impl Into<String>) -> PluginError {
@@ -95,6 +97,7 @@ impl ColumnDef {
             is_auto_increment: flag("is_auto_increment", false),
             default_value,
             comment: non_blank_comment(obj.get("comment")),
+            udt_schema: non_empty(obj.get("udt_schema")),
         })
     }
 }
@@ -345,9 +348,25 @@ fn same_family(a: &str, b: &str) -> bool {
 
 /// `"name" TYPE [NOT NULL] [DEFAULT expr]`. A serial column carries its own
 /// default and nullability. A primary key column is always `NOT NULL`.
+/// `get_columns` reports an enum as `ENUM(<name>)`, which is not SQL. Turn it
+/// into a quoted, schema-qualified type name.
+fn enum_metadata_type(data_type: &str, schema: Option<&str>) -> Option<String> {
+    let t = data_type.trim();
+    let name = t.strip_prefix("ENUM(")?.strip_suffix(')')?;
+    if name.is_empty() {
+        return None;
+    }
+    Some(match schema.filter(|s| !s.is_empty()) {
+        Some(s) => format!("{}.{}", quote_ident(s), quote_ident(name)),
+        None => quote_ident(name),
+    })
+}
+
 fn column_definition(col: &ColumnDef) -> Result<String, PluginError> {
     require_name(&col.name, "a column name")?;
-    let checked_type = check_type(&col.data_type)?;
+    let data_type = enum_metadata_type(&col.data_type, col.udt_schema.as_deref())
+        .unwrap_or_else(|| col.data_type.clone());
+    let checked_type = check_type(&data_type)?;
     let ty = if col.default_value.is_some() {
         // A supplied SERIAL spelling must not generate a second default either.
         match checked_type.to_ascii_uppercase().as_str() {
