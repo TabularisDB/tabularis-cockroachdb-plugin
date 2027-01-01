@@ -130,18 +130,31 @@ Here `i` is the index of the cancelled statement in the batch.
 
 ## Results and pagination
 
-- `execute_query` with `page` / `page_size`: wrap a single `SELECT` as
-  `SELECT * FROM (<query>) AS t LIMIT $1 OFFSET $2`, as the scaffold's
-  `paginate` helper does. Leave non-`SELECT` statements alone.
-- `total_count`: run `SELECT count(*) FROM (<query>) AS t` only when the host
-  asks for it. On large tables a count scans the whole table; for table
-  browsing, offer `estimated_row_count` from `SHOW TABLES` instead
-  (see [02](./02-introspection.md)).
-- Stream rows (`query_raw`) and stop at `page_size`. Do not buffer the whole
-  result.
-- Affected rows: report the command tag's count for `INSERT`, `UPDATE`,
-  `DELETE`, `UPSERT`.
-- `execution_time_ms`: client-measured wall time.
+Requests use `limit` (page size) and the one-based `page` (default `1`). For
+example, the `execute_query` parameters for page 2 are:
+
+```json
+{"params":{"host":"127.0.0.1","ssl_mode":"disable"},"query":"SELECT generate_series AS n FROM generate_series(1, 5) ORDER BY n","limit":2,"page":2}
+```
+
+Without `session_id`, the successful JSON-RPC `result` is:
+
+```json
+{"columns":["n"],"rows":[[3],[4]],"affected_rows":0,"truncated":true,"pagination":{"page":2,"page_size":2,"total_rows":null,"has_more":true}}
+```
+
+For eligible read queries, the plugin rewrites SQL with an offset and asks
+for one extra row to determine `has_more`. It does not issue a count query;
+`total_rows` is always `null`. If it cannot safely rewrite the SQL, it runs the
+original statement, buffers the result, and clips it to `limit` without
+applying the requested offset. In that case `pagination` is `null`, and
+`truncated` indicates whether any rows were clipped.
+
+An `execute_query_batch` entry adds `result`, `error`, and the measured wall
+time `execution_time_ms` around each statement result. The single-query
+result does not include timing. With `session_id`, batch replies put that
+array under `results` and single-query replies wrap the result under `result`;
+both wrappers also include `in_transaction`.
 
 ## Errors
 
