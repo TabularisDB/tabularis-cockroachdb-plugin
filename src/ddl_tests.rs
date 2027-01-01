@@ -782,3 +782,37 @@ fn enum_column_metadata_becomes_a_quoted_qualified_type() {
         .unwrap();
     assert!(build_create_table("public", "t", &[c]).unwrap()[0].contains("\"m\" \"mood\""));
 }
+}
+
+#[test]
+fn separate_length_precision_and_scale_are_applied_once() {
+    let sql = |v: serde_json::Value| {
+        let c = ColumnDef::from_value(&v).unwrap();
+        build_create_table("s", "t", &[c]).unwrap().remove(0)
+    };
+    use serde_json::json;
+    assert!(
+        sql(json!({"name":"a","data_type":"VARCHAR","character_maximum_length":3}))
+            .contains("\"a\" VARCHAR(3)")
+    );
+    assert!(
+        sql(json!({"name":"a","data_type":"STRING[]","character_maximum_length":3}))
+            .contains("STRING(3)[]")
+    );
+    assert!(
+        sql(json!({"name":"a","data_type":"DECIMAL","numeric_precision":5,"numeric_scale":2}))
+            .contains("DECIMAL(5,2)")
+    );
+    assert!(sql(
+        json!({"name":"a","data_type":"DECIMAL(5,2)","numeric_precision":5,"numeric_scale":2})
+    )
+    .contains("\"a\" DECIMAL(5,2)"));
+    assert!(
+        sql(json!({"name":"a","data_type":"VARCHAR(7)","character_maximum_length":3}))
+            .contains("VARCHAR(7)")
+    );
+    assert!(
+        sql(json!({"name":"a","data_type":"INT8","numeric_precision":64,"numeric_scale":0}))
+            .contains("\"a\" INT8")
+    );
+}

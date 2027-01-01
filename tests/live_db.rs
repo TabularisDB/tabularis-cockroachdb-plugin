@@ -898,6 +898,37 @@ fn narrow_auto_increment_columns_keep_their_width() {
 }
 
 #[test]
+fn metadata_recreation_keeps_length_precision_and_scale() {
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(
+        &mut p,
+        "live_mod_src",
+        "id INT PRIMARY KEY, a VARCHAR(3), b DECIMAL(5,2), c STRING(4)[]",
+    );
+    let cols = p.call("get_columns", json!({"table":"live_mod_src"}));
+    let r = p.call(
+        "get_create_table_sql",
+        json!({"table":"live_mod_copy","columns":cols["result"]}),
+    );
+    p.query("DROP TABLE IF EXISTS live_mod_copy");
+    for sql in r["result"].as_array().unwrap_or_else(|| panic!("{r}")) {
+        let e = p.query(sql.as_str().unwrap());
+        assert!(e.get("error").is_none(), "{e}");
+    }
+    let rows = rows_of(&mut p, "SELECT column_name, crdb_sql_type FROM information_schema.columns WHERE table_name = 'live_mod_copy' AND column_name IN ('a','b','c') ORDER BY 1");
+    assert_eq!(
+        rows,
+        [
+            json!(["a", "VARCHAR(3)"]),
+            json!(["b", "DECIMAL(5,2)"]),
+            json!(["c", "VARCHAR(4)[]"])
+        ]
+    );
+    p.query("DROP TABLE live_mod_copy");
+    p.query("DROP TABLE live_mod_src");
+}
+
+#[test]
 fn batch_runs_in_order_and_reports_each_statement() {
     let Some(mut p) = Plugin::start() else { return };
     let r = p.call(
