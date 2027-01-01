@@ -157,8 +157,9 @@ These gaps are known and tracked in
   multi-region metadata (the host has no call for them). Routines (functions
   and procedures, v22.2+ and v23.2+) are listed with their parameters and
   definition, and can be run, created from a template, edited and dropped.
-  A run's arguments are untyped literals, so an overloaded routine can be
-  ambiguous; add a cast in the editor.
+  Call previews cast arguments to the selected overload's declared types when
+  the host supplies `identity_args`. Older hosts omit the signature and get
+  untyped calls; if ambiguous, add casts in the editor.
 - **SSH tunnels** are set up by Tabularis; the plugin only receives
   `127.0.0.1:<port>`. Checked against a real `ssh -L` tunnel to a secure
   node: connect, query, `EXPLAIN ANALYZE`, `cancel` of `pg_sleep(60)` and
