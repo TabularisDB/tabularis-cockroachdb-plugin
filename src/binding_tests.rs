@@ -403,6 +403,28 @@ fn arrays_become_literals_with_a_cast() {
 }
 
 #[test]
+fn jsonb_arrays_keep_strings_objects_and_nested_arrays_distinct() {
+    let obj = wire(&bind(json!([{"a": 1}]), "JSONB[]"));
+    let text = wire(&bind(json!(["{\"a\":1}"]), "JSONB[]"));
+    assert_eq!(obj, br#"{"{\"a\":1}"}"#);
+    assert_eq!(text, br#"{"\"{\\\"a\\\":1}\""}"#);
+    assert_ne!(obj, text);
+    assert_eq!(
+        wire(&bind(
+            json!(["true", true, "1", 1, [1, "x"], null]),
+            "JSONB[]"
+        )),
+        br#"{"\"true\"","true","\"1\"","1","[1,\"x\"]",NULL}"#
+    );
+    assert_eq!(
+        wire(&bind(json!(["q\"\\é"]), "JSONB[]")),
+        "{\"\\\"q\\\\\\\"\\\\\\\\é\\\"\"}".as_bytes()
+    );
+    // Other arrays are unchanged.
+    assert_eq!(wire(&bind(json!(["a"]), "STRING[]")), br#"{"a"}"#);
+}
+
+#[test]
 fn text_fallback() {
     let b = bind(json!("hello"), "STRING");
     assert_eq!((b.sql.as_str(), ty(&b)), ("$1", Type::TEXT));
