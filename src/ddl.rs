@@ -71,6 +71,15 @@ impl ColumnDef {
             .ok_or_else(|| invalid("a column definition must be an object"))?;
         let flag =
             |key: &str, default: bool| obj.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let default_value = match obj.get("default_value") {
+            None | Some(Value::Null) => None,
+            value @ Some(Value::String(_)) => non_empty(value),
+            _ => {
+                return Err(invalid(
+                    "default_value must be a SQL expression string or null",
+                ))
+            }
+        };
         Ok(Self {
             name: obj
                 .get("name")
@@ -83,7 +92,7 @@ impl ColumnDef {
             is_nullable: flag("is_nullable", true),
             is_pk: flag("is_pk", false),
             is_auto_increment: flag("is_auto_increment", false),
-            default_value: non_empty(obj.get("default_value")),
+            default_value,
             comment: non_blank_comment(obj.get("comment")),
         })
     }

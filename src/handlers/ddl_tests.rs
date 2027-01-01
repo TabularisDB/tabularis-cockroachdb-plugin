@@ -8,6 +8,41 @@ use serde_json::json;
 
 use super::*;
 
+#[test]
+fn alter_column_distinguishes_invalid_defaults_from_clearing() {
+    crate::client::block_on(async {
+        let mut params = json!({
+            "schema": "public", "table": "t",
+            "old_column": {"name": "n", "data_type": "INT8", "default_value": "1"},
+            "new_column": {"name": "n", "data_type": "INT8"}
+        });
+        for invalid in [json!(0), json!(false), json!({}), json!([])] {
+            params["new_column"]["default_value"] = invalid;
+            let reply = get_alter_column_sql(json!(1), &params).await;
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+            assert!(reply.get("result").is_none());
+        }
+        for default in ["0", "abs(-1)", "'2'"] {
+            params["new_column"]["default_value"] = json!(default);
+            let reply = get_alter_column_sql(json!(1), &params).await;
+            assert!(
+                reply["result"]
+                    .to_string()
+                    .contains(&format!("SET DEFAULT {default}")),
+                "{reply}"
+            );
+        }
+        params["new_column"]["default_value"] = Value::Null;
+        let cleared = get_alter_column_sql(json!(1), &params).await;
+        assert!(cleared["result"].to_string().contains("DROP DEFAULT"));
+        params["new_column"]
+            .as_object_mut()
+            .unwrap()
+            .remove("default_value");
+        assert_eq!(get_alter_column_sql(json!(1), &params).await, cleared);
+    });
+}
+
 fn connection() -> Option<ConnectionParams> {
     let (host, port) = crate::testenv::live_node()?;
     Some(ConnectionParams::from_value(&json!({
