@@ -454,7 +454,7 @@ pub fn build_add_column(
     schema: &str,
     table: &str,
     column: &ColumnDef,
-    existing_pk: &[String],
+    existing_pk: &[(String, bool)],
 ) -> Result<Vec<String>, PluginError> {
     require_name(table, "the table name")?;
     let mut out = vec![format!(
@@ -463,11 +463,20 @@ pub fn build_add_column(
         column_definition(column)?
     )];
     if column.is_pk {
-        let mut key: Vec<String> = existing_pk.to_vec();
-        if !key.contains(&column.name) {
-            key.push(column.name.clone());
+        let mut key: Vec<(String, bool)> = existing_pk.to_vec();
+        if !key.iter().any(|(name, _)| name == &column.name) {
+            key.push((column.name.clone(), false));
         }
-        let cols: Vec<String> = key.iter().map(|c| quote_ident(c)).collect();
+        let cols: Vec<String> = key
+            .iter()
+            .map(|(c, desc)| {
+                if *desc {
+                    format!("{} DESC", quote_ident(c))
+                } else {
+                    quote_ident(c)
+                }
+            })
+            .collect();
         out.push(format!(
             "ALTER TABLE {} ALTER PRIMARY KEY USING COLUMNS ({})",
             qualified(schema, table),
