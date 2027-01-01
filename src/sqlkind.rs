@@ -13,6 +13,7 @@ pub fn leading_keywords(query: &str, n: usize) -> Vec<String> {
     let mut word = String::new();
     let mut chars = query.chars().peekable();
     let mut comment_depth = 0usize;
+    let mut started = false;
     while let Some(c) = chars.next() {
         if comment_depth > 0 {
             if c == '*' && chars.peek() == Some(&'/') {
@@ -25,6 +26,7 @@ pub fn leading_keywords(query: &str, n: usize) -> Vec<String> {
             continue;
         }
         if c.is_ascii_alphanumeric() || c == '_' {
+            started = true;
             word.push(c.to_ascii_uppercase());
             continue;
         }
@@ -46,8 +48,9 @@ pub fn leading_keywords(query: &str, n: usize) -> Vec<String> {
                 chars.next();
                 comment_depth = 1;
             }
+            (';', _) if !started => {}
             ('\'' | '"' | '$' | ';', _) => return words,
-            _ => {}
+            _ => started |= !c.is_whitespace(),
         }
     }
     if !word.is_empty() && words.len() < n {
@@ -83,6 +86,8 @@ fn tokenize(sql: &str) -> Vec<Tok> {
     scan(sql)
         .tokens
         .into_iter()
+        .filter(|t| t.kind != Kind::Comment)
+        .skip_while(|t| t.kind == Kind::Semi)
         .filter_map(|t| match t.kind {
             Kind::Comment => None,
             Kind::Word(w) => Some(Tok::Word(w)),
