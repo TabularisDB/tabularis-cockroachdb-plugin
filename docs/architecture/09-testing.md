@@ -104,9 +104,11 @@ node in Docker, and runs two Python files against the compiled plugin.
   client certificate, plus a check that two connections with different TLS
   settings never share a pool.
 
-Run it on both CI images (`cockroachdb/cockroach:latest` and `latest-v24.3`)
-and record the result in the release PR. It needs Docker, Python 3 and a built
-plugin.
+Run it on both CI images (`cockroachdb/cockroach:latest` and
+`cockroachdb/cockroach:latest-v24.3`) and record the result in the release PR.
+It needs Docker, Python 3 and a built plugin. Optional overrides are
+`SECURE_PORT` (default `26260`) and `PLUGIN_BIN` (default
+`target/debug/cockroachdb-plugin`).
 
 ## Cloud and port forwarding
 
@@ -116,7 +118,9 @@ certificate store. To repeat them, run `cargo build`, set `CRDB_CLOUD_URL`
 to a Cloud connection string and run `python3 scripts/cloud-check/run.py`
 against a disposable database. The script drops and recreates the table
 `cloud_chk_t` and function `cloud_chk_f`, then drops them during cleanup.
-It checks metadata, pagination, `EXPLAIN ANALYZE`, row edits,
+Optional overrides are `PLUGIN_BIN` (default `target/debug/cockroachdb-plugin`)
+and `CANCEL_TRIALS` (default `5`). It checks metadata, pagination,
+`EXPLAIN ANALYZE`, row edits,
 routines and repeated cancellation. It also compares routing without
 `options` by host name and by IP address (issue #39).
 
