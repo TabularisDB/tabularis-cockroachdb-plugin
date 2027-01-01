@@ -13,11 +13,11 @@ build: build-ui
 release: build-ui
     cargo build --release
 
-# Run unit tests.
+# Run Cargo unit and integration tests (live tests need a server).
 test:
     cargo test
 
-# Launch the local REPL that simulates Tabularis JSON-RPC calls over stdio.
+# Preview JSON-RPC requests without invoking the plugin.
 repl:
     cargo run --bin test_plugin
 

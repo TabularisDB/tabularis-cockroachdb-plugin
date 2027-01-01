@@ -280,7 +280,7 @@ The plugin keeps a connection pool per profile and translates each RPC
 
 ### Prerequisites
 
-- Rust stable (pinned in `rust-toolchain.toml`)
+- Rust stable (`rust-toolchain.toml` selects the floating stable channel)
 - [`just`](https://github.com/casey/just) 1.44 or newer (optional)
 - Docker, for a local CockroachDB node
 
@@ -306,10 +306,10 @@ Connect with host `localhost`, port `26257`, user `root`, database
 ## Development
 
 ```bash
-just test           # unit tests
+just test           # Cargo unit and integration tests (live tests need a server)
 just lint           # clippy -D warnings
 just fmt            # rustfmt
-just repl           # simulate Tabularis JSON-RPC calls over stdio
+just repl           # preview JSON-RPC requests without invoking the plugin
 ```
 
 Manual JSON-RPC call:

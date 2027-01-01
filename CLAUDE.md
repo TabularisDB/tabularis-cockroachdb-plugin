@@ -20,7 +20,7 @@ Tracked in issue #16. What to build, and in which order, is specified in
 ```bash
 cargo build              # Debug build
 cargo build --release    # Release build
-cargo test               # Unit tests
+cargo test               # Unit and integration tests (live tests need a server)
 cargo clippy --all-targets -- -D warnings  # Lint
 cargo fmt --all          # Format
 just dev-install         # Build and install into the local Tabularis plugins dir
