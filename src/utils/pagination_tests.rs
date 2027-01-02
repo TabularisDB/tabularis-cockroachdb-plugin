@@ -66,7 +66,7 @@ fn large_page_products_preserve_the_user_limit() {
 
 #[test]
 fn wrapped_queries_keep_the_full_offset_and_lookahead() {
-    let sql = paginate_query("SELECT 1 LIMIT ALL", u32::MAX, 3)
+    let sql = paginate_query("SELECT 1 LIMIT $1", u32::MAX, 3)
         .unwrap()
         .unwrap();
     assert!(
@@ -321,7 +321,6 @@ fn limits_in_subqueries_are_left_alone() {
 #[test]
 fn unreadable_limit_clauses_fall_back_to_wrapping() {
     for q in [
-        "SELECT * FROM t ORDER BY id LIMIT ALL",
         "SELECT * FROM t ORDER BY id LIMIT $1",
         "SELECT * FROM t ORDER BY id LIMIT 1+1",
         "SELECT * FROM t ORDER BY id OFFSET 2 ROWS",
@@ -340,9 +339,9 @@ fn unreadable_limit_clauses_fall_back_to_wrapping() {
 
 #[test]
 fn wrapping_respects_writes_after_nested_with_clauses() {
-    let query = "WITH r AS (SELECT 1 AS id), w AS (WITH s AS (SELECT id FROM r) INSERT INTO dest SELECT id FROM s RETURNING id) SELECT id FROM w LIMIT ALL";
+    let query = "WITH r AS (SELECT 1 AS id), w AS (WITH s AS (SELECT id FROM r) INSERT INTO dest SELECT id FROM s RETURNING id) SELECT id FROM w LIMIT $1";
     assert_eq!(paginate_query(query, 10, 1), Ok(None));
-    let read = "WITH w AS (WITH s AS (SELECT 'UPDATE' AS word) SELECT word FROM s) SELECT * FROM w LIMIT ALL";
+    let read = "WITH w AS (WITH s AS (SELECT 'UPDATE' AS word) SELECT word FROM s) SELECT * FROM w LIMIT $1";
     assert!(paginate_query(read, 10, 1)
         .unwrap()
         .unwrap()
@@ -392,4 +391,49 @@ fn multibyte_text_is_cut_on_character_boundaries() {
         page("SELECT 'héllo wörld' AS ñ ORDER BY 1 -- ünï", 10, 1),
         "SELECT 'héllo wörld' AS ñ ORDER BY 1 LIMIT 11 OFFSET 0"
     );
+}
+
+// ---- Issue #267: historical reads ------------------------------------------
+
+#[test]
+fn limit_all_is_paginated_in_place_so_historical_reads_keep_their_snapshot() {
+    // Wrapping would drop the snapshot (subquery_body refuses AS OF SYSTEM
+    // TIME), so LIMIT ALL must be read in place like a numeric limit.
+    let q = "SELECT n FROM t AS OF SYSTEM TIME '-1s' ORDER BY n LIMIT ALL";
+    assert_eq!(
+        paginate_query(q, 1, 2).unwrap().unwrap(),
+        "SELECT n FROM t AS OF SYSTEM TIME '-1s' ORDER BY n LIMIT 2 OFFSET 1"
+    );
+    assert_eq!(
+        page("SELECT * FROM t ORDER BY id LIMIT ALL OFFSET 3", 10, 2),
+        "SELECT * FROM t ORDER BY id LIMIT 11 OFFSET 13"
+    );
+    assert_eq!(
+        page("SELECT * FROM t ORDER BY id OFFSET 3 LIMIT ALL", 10, 1),
+        "SELECT * FROM t ORDER BY id LIMIT 11 OFFSET 3"
+    );
+}
+
+#[test]
+fn a_parenthesized_limit_is_paginated_in_place() {
+    let q = "SELECT n FROM t AS OF SYSTEM TIME '-1s' ORDER BY n LIMIT (3)";
+    assert_eq!(
+        paginate_query(q, 1, 2).unwrap().unwrap(),
+        "SELECT n FROM t AS OF SYSTEM TIME '-1s' ORDER BY n LIMIT 2 OFFSET 1"
+    );
+    // The parenthesized cap still caps the total across pages.
+    assert_eq!(
+        page("SELECT * FROM t ORDER BY id LIMIT (5)", 2, 3),
+        "SELECT * FROM t ORDER BY id LIMIT 1 OFFSET 4"
+    );
+}
+
+#[test]
+fn an_unreadable_historical_limit_never_silently_returns_page_one() {
+    // LIMIT $1 cannot be read and wrapping would lose the snapshot, so a
+    // later page is an error rather than page 1 again.
+    let q = "SELECT n FROM t AS OF SYSTEM TIME '-1s' ORDER BY n LIMIT $1";
+    assert!(paginate_query(q, 1, 2).is_err());
+    // Page 1 can still be capped client-side.
+    assert_eq!(paginate_query(q, 1, 1), Ok(None));
 }
