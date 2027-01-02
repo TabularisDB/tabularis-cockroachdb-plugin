@@ -76,7 +76,8 @@ Available in this release:
 - **Schema browsing**: databases, schemas, tables (with comments and row
   estimates), views, materialized views (listing, columns, definition and
   `REFRESH`), columns (canonical types, comments, primary keys), indexes
-  (key, `STORING`, expression and hash-sharded columns), foreign keys including
+  (explicit key columns and expressions, excluding `STORING` and implicit
+  columns), foreign keys including
   composite ones, and the `SHOW CREATE TABLE` DDL. Hidden columns such as
   `rowid` and `crdb_region` are excluded by default.
 - **Query execution**: pagination that understands comments, strings and
