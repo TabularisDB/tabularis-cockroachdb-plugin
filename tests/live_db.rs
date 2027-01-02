@@ -1519,10 +1519,12 @@ fn a_data_modifying_cte_feeding_a_select_still_runs_to_completion() {
 fn a_data_modifying_cte_that_cannot_be_wrapped_is_capped_client_side() {
     let Some(mut p) = Plugin::start() else { return };
     fresh_table(&mut p, "live_cte_no_wrapper", "id INT PRIMARY KEY");
+    // Bounds the scanner cannot read in place, so wrapping is the only
+    // rewrite and a data-modifying CTE forbids it. (`LIMIT ALL` and
+    // `LIMIT (3)` are read in place since #267.)
     for (prefix, bounds) in [
-        ("", "LIMIT ALL"),
-        ("", "LIMIT (3)"),
-        ("WITH unused AS (SELECT 1) ", "LIMIT ALL"),
+        ("", "FETCH FIRST 3 ROWS ONLY"),
+        ("WITH unused AS (SELECT 1) ", "FETCH FIRST 3 ROWS ONLY"),
     ] {
         assert!(p
             .query("TRUNCATE live_cte_no_wrapper")
@@ -1822,6 +1824,48 @@ fn clauses_the_scanner_cannot_read_fall_back_to_wrapping_and_still_page() {
     // A trailing comment on a wrapped statement cannot reach the outer clause.
     let q = "SELECT generate_series(1,25) AS n ORDER BY 1 LIMIT ALL -- note";
     assert_eq!(page_of(&mut p, q, 10, 2).unwrap(), (ints(11, 20), true));
+}
+
+#[test]
+fn historical_reads_page_in_place_instead_of_repeating_page_one() {
+    // Issue #267: wrapping would lose the snapshot, so `LIMIT ALL` and
+    // `LIMIT (n)` historical reads used to return page 1 for every page.
+    let Some(mut p) = Plugin::start() else { return };
+    fresh_table(&mut p, "live_history_page", "n INT PRIMARY KEY");
+    p.query("INSERT INTO live_history_page VALUES (1), (2), (3)");
+    let timestamp = &rows_of(&mut p, "SELECT cluster_logical_timestamp()")[0][0];
+    let timestamp = timestamp.as_str().unwrap().to_owned();
+    for tail in ["LIMIT ALL", "LIMIT (3)"] {
+        let q = format!(
+            "SELECT n FROM live_history_page AS OF SYSTEM TIME '{timestamp}' ORDER BY n {tail}"
+        );
+        assert_eq!(
+            page_of(&mut p, &q, 1, 1).unwrap(),
+            (vec![json!(1)], true),
+            "{tail}"
+        );
+        assert_eq!(
+            page_of(&mut p, &q, 1, 2).unwrap(),
+            (vec![json!(2)], true),
+            "{tail}"
+        );
+        assert_eq!(
+            page_of(&mut p, &q, 1, 3).unwrap(),
+            (vec![json!(3)], false),
+            "{tail}"
+        );
+        assert_eq!(
+            page_of(&mut p, &q, 1, 4).unwrap(),
+            (Vec::<Value>::new(), false),
+            "{tail}"
+        );
+    }
+    // A plain numeric limit at the same snapshot is the control.
+    let q = format!(
+        "SELECT n FROM live_history_page AS OF SYSTEM TIME '{timestamp}' ORDER BY n LIMIT 3"
+    );
+    assert_eq!(page_of(&mut p, &q, 1, 2).unwrap(), (vec![json!(2)], true));
+    p.query("DROP TABLE live_history_page");
 }
 
 #[test]
